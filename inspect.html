@@ -1260,7 +1260,57 @@ let sortLockMap = {};
 let sortReplaying = false; // 분배 화면이 칸 완료 전표를 검수기록으로 넘기는 중이면 잠금 무시
 async function refreshSortLocks(){
   if(!gasWebhookUrl) return;
-  try{ const r = await fetch(gasWebhookUrl + '?action=getSortLocks'); const d = await r.json(); if(d && d.ok && d.map) sortLockMap = d.map; }catch(e){}
+  try{ const r = await fetch(gasWebhookUrl + '?action=getSortLocks'); const d = await r.json(); if(d && d.ok && d.map) sortLockMap = d.map; if(d && d.ok && d.salesVer) onSalesVer(d.salesVer); }catch(e){}
+}
+/* 11/30: 판매현황이 바뀌었다는 표시(판매현황 시트 메뉴/자동)를 보면 15초 기다렸다가(붙여넣기 끝날 때까지) 판매현황을 새로 받는다.
+   페이지는 그대로 — 찍던 전표는 안 날아감. 찍고 있는 전표가 바뀌었으면 경고만 띄움 */
+let salesVerSeen = null, salesVerTimer = null;
+function onSalesVer(sv){
+  const v = String((sv && sv.v) || ''); if(!v) return;
+  if(salesVerSeen === null){ salesVerSeen = v; return; } // 처음 열었을 때는 기준만 잡음 (판매현황은 어차피 새로 받음)
+  if(v === salesVerSeen) return;
+  salesVerSeen = v;
+  clearTimeout(salesVerTimer);
+  salesVerTimer = setTimeout(() => applySalesUpdate(sv, 0), 15000);
+}
+function salesUpdBar(html, warn, ms){
+  let bar = document.getElementById('salesUpdBar');
+  if(!bar){ bar = document.createElement('div'); bar.id = 'salesUpdBar'; document.body.appendChild(bar); }
+  bar.style.cssText = `position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:99999;max-width:92vw;border-radius:14px;padding:12px 18px;font-weight:800;font-size:15px;box-shadow:0 8px 28px rgba(0,0,0,.28);${warn ? 'background:#FEF2F2;color:#991B1B;border:3px solid #DC2626' : 'background:#161D65;color:#fff'}`;
+  bar.innerHTML = html; bar.style.display = 'block';
+  clearTimeout(bar._t); if(ms) bar._t = setTimeout(() => { bar.style.display = 'none'; }, ms);
+  return bar;
+}
+function docRawOfKey(k){ // "2026/11/30-5" → "ERP/20261130/5" (판매현황 캐시 찾기용)
+  const m = String(k || '').match(/^(\d{4})\/(\d{1,2})\/(\d{1,2})-(\d+)$/);
+  return m ? `ERP/${m[1]}${m[2].padStart(2, '0')}${m[3].padStart(2, '0')}/${m[4]}` : String(k || '');
+}
+async function applySalesUpdate(sv, tries){
+  const doing = !window.__sortMode && currentDocumentKey && items && items.length;
+  const curTotal = doing ? items.reduce((a, it) => a + (Number(it.orderQty) || 0), 0) : 0;
+  const before = doing ? salesQtyFromCache(docRawOfKey(currentDocumentKey)) : null;
+  const sameBefore = !!(before && before.totalQty === curTotal && before.itemCount === items.length);
+  if(salesCacheRefreshing){ setTimeout(() => applySalesUpdate(sv, tries), 3000); return; }
+  salesCacheRefreshing = true;
+  let ok = false;
+  try{ ok = await refreshSalesCache(); }finally{ salesCacheRefreshing = false; }
+  if(!ok){ if(tries < 2) setTimeout(() => applySalesUpdate(sv, tries + 1), 20000); return; }
+  try{ if(typeof window.__onSalesUpdated === 'function') window.__onSalesUpdated(); }catch(e){}
+  const who = `${sv.by ? escapeHtml(sv.by) : '판매현황'}${sv.at ? ' ' + escapeHtml(sv.at) : ''}`;
+  if(doing && sameBefore && currentDocumentKey){
+    const after = salesQtyFromCache(docRawOfKey(currentDocumentKey));
+    if(after.totalQty !== curTotal || after.itemCount !== items.length){
+      const docKey = currentDocumentKey;
+      const msg = after.itemCount === 0 ? '판매현황에서 이 전표가 없어졌어요' : `주문 ${items.length}품목 ${curTotal}개 → ${after.itemCount}품목 ${after.totalQty}개`;
+      const bar = salesUpdBar(`⚠ 지금 검수 중인 전표가 판매현황에서 수정됐어요 · ${escapeHtml(docKey)}<br><span style="font-weight:600;font-size:13.5px">${escapeHtml(msg)} — 다시 불러오면 찍은 건 처음부터 다시 찍어야 해요</span>
+        <div style="margin-top:8px;display:flex;gap:8px;justify-content:flex-end"><button type="button" id="salesUpdReload" style="border:none;background:#DC2626;color:#fff;border-radius:9px;padding:7px 14px;font-weight:900;cursor:pointer">다시 불러오기</button><button type="button" id="salesUpdClose" style="border:1.5px solid #DC2626;background:#fff;color:#991B1B;border-radius:9px;padding:7px 14px;font-weight:800;cursor:pointer">그대로 계속</button></div>`, true, 0);
+      document.getElementById('salesUpdClose').onclick = () => { bar.style.display = 'none'; try{ focusInput(); }catch(e){} };
+      document.getElementById('salesUpdReload').onclick = () => { bar.style.display = 'none'; try{ processDocumentLookup(docRawOfKey(docKey)); }catch(e){} };
+      try{ playErrSound(); speakKorean('검수 중인 전표가 수정됐어요'); }catch(e){}
+      return;
+    }
+  }
+  salesUpdBar(`📢 판매현황이 수정돼서 새로 받았어요 <span style="font-weight:600;opacity:.8">(${who})</span>`, false, 6000);
 }
 setTimeout(refreshSortLocks, 1500);
 setInterval(refreshSortLocks, 20000); // 11/26: 20초마다 (방금 만든 분배 묶음 전표를 검수 화면에서 찍으면 분배 화면으로 넘기려고)
@@ -7934,6 +7984,7 @@ const videoRec = (function(){
     st.cut = st.cut || {};
     active.slots.forEach(s => { if(st.recorded[s.slot]) return; const r = slotNeedCut(s); st.need[s.slot] = r.nd; st.cut[s.slot] = r.ct; });
   }
+  window.__onSalesUpdated = () => { try{ if(view === 'pick' && salesCache){ buildCandidates(); renderCandidates(); } }catch(e){} }; // 11/30: 판매현황 바뀜 알림
   window.__onExclusiveUpdated = () => {
     try{ if(active && st){ reapplyExCut(); renderRun(); } }catch(e){}
     try{ if(view === 'pick' && salesCache){ buildCandidates(); renderCandidates(); } }catch(e){}
