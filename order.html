@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>주문내역 변환기</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;700&family=IBM+Plex+Mono:wght@500;600&display=swap">
+<style>
+/* 레이아웃: 위 작업줄 · 왼쪽 붙여넣기 / 오른쪽 결과 (좁으면 위아래) */
+:root{
+  --bg:#F3F4F8; --panel:#FFFFFF; --fg:#151A3B; --sub:#5B6280; --line:#DADDEA;
+  --navy:#161D65; --navy-fg:#FFFFFF; --accent:#E8A317; --soft:#EEF0FA; --warn-bg:#FFF4E0; --warn-fg:#8A4B00; --ok:#0F7B4F;
+  --f-text:'IBM Plex Sans KR', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif;
+  --f-mono:'IBM Plex Mono', ui-monospace, Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){
+  --bg:#0E1122; --panel:#171B33; --fg:#E7E9F5; --sub:#9AA0BF; --line:#2B3156;
+  --navy:#5B67D6; --navy-fg:#FFFFFF; --accent:#F2B740; --soft:#20264A; --warn-bg:#3A2A0E; --warn-fg:#F6CF8A; --ok:#4CD39A; color-scheme:dark } }
+:root[data-theme="dark"]{
+  --bg:#0E1122; --panel:#171B33; --fg:#E7E9F5; --sub:#9AA0BF; --line:#2B3156;
+  --navy:#5B67D6; --navy-fg:#FFFFFF; --accent:#F2B740; --soft:#20264A; --warn-bg:#3A2A0E; --warn-fg:#F6CF8A; --ok:#4CD39A; color-scheme:dark }
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font-family:var(--f-text);font-size:15px;line-height:1.5}
+.home{font-size:13px;font-weight:700;color:var(--navy);text-decoration:none;border:1.5px solid var(--line);border-radius:999px;padding:5px 12px;background:var(--panel)}
+.wrap{max-width:1180px;margin:0 auto;padding-left:max(16px, env(safe-area-inset-left, 0px));padding-right:max(16px, env(safe-area-inset-right, 0px));padding-block:20px 40px;display:flex;flex-direction:column;gap:16px}
+header{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:8px 16px}
+h1{font-size:22px;margin:0;letter-spacing:-.01em;text-wrap:balance}
+header p{margin:2px 0 0;color:var(--sub);font-size:13.5px}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:16px;align-items:start}
+@media (max-width: 860px){ .grid{grid-template-columns:minmax(0,1fr)} }
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:10px;min-width:0}
+.card h2{font-size:15px;margin:0;display:flex;align-items:center;gap:8px}
+.step{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:6px;background:var(--navy);color:var(--navy-fg);font-size:12px;font-weight:700}
+textarea{width:100%;min-height:340px;resize:vertical;border:1.5px solid var(--line);border-radius:10px;padding:10px 12px;font:13px/1.55 var(--f-mono);background:var(--bg);color:var(--fg)}
+textarea:focus-visible,button:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+button{font:inherit;font-weight:700;border-radius:9px;padding:9px 14px;cursor:pointer;border:1.5px solid var(--navy);background:var(--panel);color:var(--navy)}
+:root[data-theme="dark"] button:not(.primary), :root:not([data-theme="light"]) button:not(.primary){}
+button.primary{background:var(--navy);color:var(--navy-fg)}
+button:disabled{opacity:.45;cursor:default}
+.hint{color:var(--sub);font-size:12.5px}
+.example{display:inline-block;background:var(--warn-bg);color:var(--warn-fg);border-radius:6px;padding:1px 8px;font-size:12px;font-weight:700}
+.sum{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:baseline;padding:10px 12px;border-radius:10px;background:var(--soft)}
+.sum .big{font-size:26px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--navy)}
+.sum .lab{font-size:12.5px;color:var(--sub)}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{font:600 12.5px var(--f-mono);background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:2px 10px}
+.chip b{color:var(--navy)}
+.note{border-radius:8px;padding:8px 10px;font-size:13px;background:var(--warn-bg);color:var(--warn-fg)}
+.note.ok{background:var(--soft);color:var(--sub)}
+.tbl{overflow-x:auto;border:1px solid var(--line);border-radius:10px;max-height:62vh}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th{position:sticky;top:0;background:var(--navy);color:var(--navy-fg);text-align:left;font-weight:700;padding:8px 10px;font-size:13px}
+td{padding:7px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+td.code{font:600 13.5px var(--f-mono);overflow-wrap:anywhere;min-width:90px}
+td.q{text-align:right;font-variant-numeric:tabular-nums;font-weight:700;width:64px}
+th.q{text-align:right}
+tr.first td{border-top:2px solid var(--line)}
+tr.cont td.code{color:transparent}
+.empty{padding:28px 12px;text-align:center;color:var(--sub)}
+.copied{color:var(--ok);font-weight:700;font-size:13px}
+#copyBox{position:absolute;left:-9999px;top:0;width:1px;height:1px}
+@media (prefers-reduced-motion: no-preference){ button{transition:transform .08s} button:active{transform:translateY(1px)} }
+</style>
+
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <a class="home" href="hub.html">← 허브</a>
+      <h1>주문내역 변환기</h1>
+      <p>도매 사이트 주문내역 화면을 통째로 붙여넣으면 품목명 / 옵션 / 주문수량만 뽑아요</p>
+    </div>
+  </header>
+
+  <div class="grid">
+    <section class="card" aria-labelledby="inTitle">
+      <h2 id="inTitle"><span class="step">1</span>주문내역 붙여넣기 <span class="example" id="exTag">예시</span></h2>
+      <textarea id="src" spellcheck="false" aria-label="주문내역 붙여넣기"></textarea>
+      <div class="row">
+        <button type="button" id="pasteBtn">비우고 새로 붙여넣기</button>
+        <span class="hint">화면을 Ctrl+A로 통째로 긁어도 돼요. 위쪽 안내문·합계·반품차감은 알아서 빼요.</span>
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="outTitle">
+      <h2 id="outTitle"><span class="step">2</span>결과</h2>
+      <div class="sum" id="sum"></div>
+      <div class="chips" id="chips"></div>
+      <div id="notes"></div>
+      <div class="row">
+        <button type="button" class="primary" id="copyBtn">엑셀용으로 복사</button>
+        <label class="hint" style="display:flex;align-items:center;gap:6px"><input type="checkbox" id="withHead" checked> 머리글(품목명·옵션·수량) 포함</label>
+        <span id="copyMsg" class="copied" aria-live="polite"></span>
+      </div>
+      <div class="tbl"><table>
+        <thead><tr><th>품목명</th><th>옵션</th><th class="q">수량</th></tr></thead>
+        <tbody id="out"></tbody>
+      </table></div>
+    </section>
+  </div>
+</div>
+<textarea id="copyBox" aria-hidden="true" tabindex="-1"></textarea>
+
+<script>
+function parseOrder(text){
+  const lines = String(text || '').replace(/\r/g, '').split('\n');
+  const out = [], map = {}, warn = [];
+  let mode = 'none', cur = '', returns = 0, zero = 0, date = '';
+  // 품번 줄: "주" 또는 "반" + 영문으로 시작하고 탭이 없는 줄 (예: 주NT8004 · 주NT-2010,H2BA,F2 · 주NT-8007(라운드가디건)-C1BA,F2)
+  const PROD = /^(주|반)\s*([A-Za-z][^\t]*?)\s*$/;
+  for(const raw of lines){
+    const line = raw.replace(/ /g, ' ').trim();
+    if(!line) continue;
+    const dm = line.match(/주문내역\s*\((\d{4}-\d{2}-\d{2})\)/); if(dm && !date) date = dm[1];
+    if(/^반품\s*차감/.test(line)){ mode = 'return'; cur = ''; continue; }
+    const pm = raw.indexOf('\t') === -1 && !/\s[\d,]{3,}원?\s+\d+$/.test(line) ? line.match(PROD) : null;
+    if(pm){ mode = pm[1] === '주' ? 'order' : 'return'; cur = pm[2].replace(/\s+/g, ' ').trim(); continue; }
+    // 옵션 줄: 옵션 / 원가 / 수량 (탭으로 나뉨, 탭이 없으면 띄어쓰기)
+    let opt = null, qty = null;
+    const cells = raw.split('\t').map(c => c.replace(/ /g, ' ').trim());
+    if(cells.length >= 3 && cells[0] && /^[\d,]+원?$/.test(cells[1]) && /^\d+$/.test(cells[2])){ opt = cells[0]; qty = Number(cells[2]); }
+    else { const m = line.match(/^(.+?)\s+([\d,]{3,})원?\s+(\d+)$/); if(m && /[가-힣A-Za-z]/.test(m[1])){ opt = m[1].trim(); qty = Number(m[3]); } }
+    if(opt === null) continue;
+    if(/^(옵션|합계|총출고수)/.test(opt)) continue;
+    if(mode === 'return'){ returns++; continue; }
+    if(mode !== 'order' || !cur){ warn.push(line); continue; }
+    if(!qty){ zero++; continue; }
+    const k = cur + '\u0001' + opt;
+    if(map[k]){ map[k].qty += qty; map[k].merged = true; }
+    else { map[k] = { code: cur, opt, qty }; out.push(map[k]); }
+  }
+  return { rows: out, returns, zero, warn, date };
+}
+
+const SAMPLE = "일반주문\n총출고수\t0\t총출고금액\t0\n옵션\t원가\t주문\t출고\t미송\n주NT8004\n그레이, L\t10,500\t1\t\n1\n미송\n그레이, M\t10,500\t1\t\n1\n미송\n그레이, S\t10,500\t3\t\n3\n미송\n베이지, M\t10,500\t2\t\n2\n미송\n베이지, S\t10,500\t1\t\n1\n미송\n브라운, M\t10,500\t1\t\n1\n미송\n브라운, S\t10,500\t1\t\n1\n미송\n블랙, M\t10,500\t1\t\n1\n미송\n아이보리, S\t10,500\t1\t\n1\n미송\n차콜, S\t10,500\t1\t\n1\n미송\n주NT8005\n베이지, L\t10,500\t2\t\n2\n미송\n베이지, M\t10,500\t1\t\n1\n미송\n베이지, S\t10,500\t1\t\n1\n미송\n브라운, L\t10,500\t2\t\n2\n미송\n브라운, S\t10,500\t1\t\n1\n미송\n블랙, L\t10,500\t1\t\n1\n미송\n블랙, S\t10,500\t2\t\n2\n미송\n아이보리, L\t10,500\t1\t\n1\n미송\n차콜, M\t10,500\t1\t\n1\n미송\n주NT8012\n차콜, L, 롱기장\t10,000\t1\t\n1\n미송\n차콜, M, 숏기장\t10,000\t1\t\n1\n미송\n반품차감\n옵션\t원가\t수량\t선택\n반 NT8004\n2026-11-19\n색상 : 브라운, 사이즈 : S(66-77)\t10,500\t1\t\n교환\n차감\n2026-11-20\n색상 : 블랙, 사이즈 : M(88-99)\t10,500\t1\t\n교환\n차감\n반 NT8005\n2026-11-20\n색상 : 차콜, 사이즈 : L(100-110)\t10,500\t1\t\n교환\n차감\n반 NT8012\n2026-11-13\n색상 : 아이보리, 사이즈 : L(100-110), 기장 : 롱기장\t10,000\t1\t\n교환\n차감\n";
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let last = { rows: [] };
+function render(){
+  const text = $('src').value;
+  const r = last = parseOrder(text);
+  const total = r.rows.reduce((a, x) => a + x.qty, 0);
+  const codes = [];
+  r.rows.forEach(x => { if(codes.indexOf(x.code) === -1) codes.push(x.code); });
+  $('sum').innerHTML = `<span><span class="big">${total}</span> <span class="lab">개 (주문수량 합계)</span></span>
+    <span><span class="big">${r.rows.length}</span> <span class="lab">줄</span></span>
+    <span><span class="big">${codes.length}</span> <span class="lab">품번</span></span>
+    ${r.date ? `<span class="lab">주문일 ${esc(r.date)}</span>` : ''}`;
+  $('chips').innerHTML = codes.map(c => `<span class="chip">${esc(c)} <b>${r.rows.filter(x => x.code === c).reduce((a, x) => a + x.qty, 0)}</b></span>`).join('');
+  const notes = [];
+  if(r.returns) notes.push(`<div class="note ok">반품차감 ${r.returns}줄은 뺐어요 (주문수량만 넣음)</div>`);
+  if(r.zero) notes.push(`<div class="note ok">주문수량 0인 ${r.zero}줄은 뺐어요</div>`);
+  if(r.rows.some(x => x.merged)) notes.push(`<div class="note">같은 품번·옵션이 두 번 나와서 수량을 합쳤어요 — 화면과 한 번 비교해 주세요</div>`);
+  if(r.warn.length) notes.push(`<div class="note">품번을 못 찾은 옵션 줄 ${r.warn.length}개가 있어요 (빠졌어요): ${r.warn.slice(0, 3).map(esc).join(' / ')}${r.warn.length > 3 ? ' …' : ''}</div>`);
+  if(text.trim() && !r.rows.length) notes.push(`<div class="note">읽은 주문이 없어요. "주NT8004" 같은 품번 줄과 "그레이, L  10,500  1" 같은 옵션 줄이 들어 있는지 확인해 주세요</div>`);
+  $('notes').innerHTML = notes.join('');
+  if(!r.rows.length){ $('out').innerHTML = `<tr><td colspan="3" class="empty">왼쪽에 주문내역을 붙여넣으면 여기에 나와요</td></tr>`; }
+  else $('out').innerHTML = r.rows.map((x, i) => { const first = i === 0 || r.rows[i - 1].code !== x.code;
+    return `<tr class="${first ? (i ? 'first' : '') : 'cont'}"><td class="code">${esc(x.code)}</td><td>${esc(x.opt)}</td><td class="q">${x.qty}</td></tr>`; }).join('');
+  $('copyBtn').disabled = !r.rows.length;
+  $('copyMsg').textContent = '';
+}
+function tsv(){
+  const lines = last.rows.map(x => [x.code, x.opt, x.qty].join('\t'));
+  if($('withHead').checked) lines.unshift(['품목명', '옵션', '수량'].join('\t'));
+  return lines.join('\n');
+}
+$('copyBtn').addEventListener('click', () => {
+  const t = tsv();
+  const done = ok => { $('copyMsg').textContent = ok ? `✔ ${last.rows.length}줄 복사했어요 — 엑셀에 Ctrl+V` : '복사가 막혀서 글자를 선택해 뒀어요 — Ctrl+C를 눌러주세요'; };
+  const fallback = () => { const b = $('copyBox'); b.value = t; b.select(); let ok = false; try{ ok = document.execCommand('copy'); }catch(e){} done(ok); };
+  try{ navigator.clipboard.writeText(t).then(() => done(true), fallback); }catch(e){ fallback(); }
+});
+$('pasteBtn').addEventListener('click', () => { $('src').value = ''; $('exTag').hidden = true; render(); $('src').focus(); });
+let tm = null;
+$('src').addEventListener('input', () => { $('exTag').hidden = true; clearTimeout(tm); tm = setTimeout(render, 120); });
+$('src').addEventListener('paste', () => { if($('exTag').hidden === false){ /* 예시 위에 붙여넣으면 예시는 지움 */ $('src').value = ''; } $('exTag').hidden = true; setTimeout(render, 0); });
+$('src').value = SAMPLE;
+render();
+</script>
+</body>
+</html>
