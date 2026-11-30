@@ -7312,7 +7312,7 @@ const videoRec = (function(){
         if(exCut.length){ exLeft = items.reduce((a, it) => a + exAllowed(g.company, it.code, it.qty), 0); if(exLeft <= 0) ex = '완전분배 — 이 업체로 나갈 품목이 없어요'; }
       }
       let zone = ''; try{ zone = guessZoneForCompany(g.company) || ''; }catch(e){}
-      { const zl = String(zone).trim().replace(/[\s\-_.]*\d+$/, ''); if(zl) zone = zl; } // 11/30: 분배 화면은 배송구역 글자만 (A3 → A) · 숫자만 있는 구역은 그대로
+      { const zm = String(zone).trim().match(/^[A-Za-zＡ-Ｚａ-ｚ]+/); if(zm) zone = zm[0].toUpperCase(); } // 11/30: 분배 화면은 배송구역 앞 영문만 (A3·A-2·A3번 → A) · 영문으로 시작 안 하면 그대로
       out.push({ canon: g.canon, key: g.key, company: g.company, zone, items, total, sku: items.length, lock, ex, small: total < MIN_QTY, exCut, exLeft });
     });
     out.sort((a, b) => (a.zone || 'ZZ').localeCompare(b.zone || 'ZZ') || a.canon.localeCompare(b.canon, undefined, { numeric:true }));
