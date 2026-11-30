@@ -3518,6 +3518,7 @@ function buildExclusiveIndex(list){
   });
   idx.prefix = Object.keys(pre).sort((a, b) => b.length - a.length).map(p => ({ p, list: pre[p] }));
   exclusiveAlloc = idx;
+  try{ if(typeof window.__onExclusiveUpdated === 'function') window.__onExclusiveUpdated(); }catch(e){} // 11/30: 분배 화면 제외 수량 다시 계산
 }
 function exclusiveEntriesFor(code){
   const c = String(code || '').toUpperCase();
@@ -7023,14 +7024,16 @@ const videoRec = (function(){
     stopAll();
     const delay = scfg.tone ? slotTone(n, done) : 0;
     const clip = clips['n' + n];
+    let exTail = ''; try{ if(done && st && slotSum(st.cut && st.cut[n])) exTail = '완전분배 제외하고 나머지 나가요'; }catch(e){} // 11/30
     if(clip){
       const list = [clip]; let tail = '';
       if(done){ if(clips.done) list.push(clips.done); else tail = '완료'; }
+      if(exTail) tail = tail ? tail + '. ' + exTail : exTail;
       const end = playClips(list, delay);
       if(tail) annTimer = setTimeout(() => speak(tail, 1), end * 1000);
       return;
     }
-    const text = NUM_WORD[n] + (done ? ' 완료' : '');
+    const text = NUM_WORD[n] + (done ? ' 완료' : '') + (exTail ? '. ' + exTail : '');
     const pitch = scfg.pitch ? SLOT_PITCH[n] : 1;
     if(delay) annTimer = setTimeout(() => speak(text, pitch), delay * 1000); else speak(text, pitch);
   }
@@ -7252,6 +7255,28 @@ const videoRec = (function(){
       return items.some(it => { const list = exclusiveEntriesFor(it.code); if(!list || !list.length) return false; const mine = list.find(e => e.key === ck); return !mine || it.qty > mine.qty; });
     }catch(e){ return false; }
   }
+  /* 11/30: 완전분배 — 이 업체에 배분이 없는 품목은 빼고, 배분 수량보다 많으면 배분 수량까지만 나간다 (나머지는 그대로 분배) */
+  function exAllowed(company, code, qty){
+    try{
+      const list = exclusiveEntriesFor(code); if(!list || !list.length) return qty;
+      const ck = normalizeCompanyKey(String(company || '').replace(/\s*\(도착보장\)\s*$/, ''));
+      const mine = list.find(e => e.key === ck);
+      return mine ? Math.min(qty, Number(mine.qty) || 0) : 0;
+    }catch(e){ return qty; }
+  }
+  function exAllocText(code){ try{ return (exclusiveEntriesFor(code) || []).map(e => `${e.company} ${e.qty}`).join(' · '); }catch(e){ return ''; } }
+  // 칸(전표) 하나: 품번별 { nd: 나갈 수량, ct: 완전분배로 빠지는 수량 }
+  function slotNeedCut(s){
+    const sum = {}, nd = {}, ct = {};
+    (s.items || []).forEach(it => { sum[it.code] = (sum[it.code] || 0) + Number(it.qty || 0); });
+    Object.keys(sum).forEach(c => { const a = exAllowed(s.company, c, sum[c]); if(a > 0) nd[c] = a; if(a < sum[c]) ct[c] = sum[c] - a; });
+    return { nd, ct };
+  }
+  function exCutText(company, items){ // 전표 고르기 비고
+    const parts = [];
+    items.forEach(it => { const a = exAllowed(company, it.code, it.qty); if(a < it.qty) parts.push(a > 0 ? `${it.code} 배분 ${a}개까지 (${it.qty - a}개 제외)` : `${it.code} ${it.qty}개`); });
+    return parts;
+  }
   function buildCandidates(){
     const groups = {};
     const today = new Date();
@@ -7281,9 +7306,14 @@ const videoRec = (function(){
       const big = items.filter(i => i.qty >= BOX_QTY);
       let ex = '';
       if(big.length) ex = `${big[0].code} ${big[0].qty}개 → 박스 출고라 제외`;
-      else if(exclusiveProblem(g.company, items)) ex = '완전분배 확인 필요 → 검수 화면에서';
+      let exCut = [], exLeft = total;
+      if(!ex){
+        exCut = exCutText(g.company, items);
+        if(exCut.length){ exLeft = items.reduce((a, it) => a + exAllowed(g.company, it.code, it.qty), 0); if(exLeft <= 0) ex = '완전분배 — 이 업체로 나갈 품목이 없어요'; }
+      }
       let zone = ''; try{ zone = guessZoneForCompany(g.company) || ''; }catch(e){}
-      out.push({ canon: g.canon, key: g.key, company: g.company, zone, items, total, sku: items.length, lock, ex, small: total < MIN_QTY });
+      { const zl = String(zone).trim().replace(/[\s\-_.]*\d+$/, ''); if(zl) zone = zl; } // 11/30: 분배 화면은 배송구역 글자만 (A3 → A) · 숫자만 있는 구역은 그대로
+      out.push({ canon: g.canon, key: g.key, company: g.company, zone, items, total, sku: items.length, lock, ex, small: total < MIN_QTY, exCut, exLeft });
     });
     out.sort((a, b) => (a.zone || 'ZZ').localeCompare(b.zone || 'ZZ') || a.canon.localeCompare(b.canon, undefined, { numeric:true }));
     candidates = out;
@@ -7346,7 +7376,8 @@ const videoRec = (function(){
       const si = selected.indexOf(c.canon);
       if(c.lock) return `<tr class="lock"><td>🔒</td><td></td><td>${escapeHtml(c.key)}</td><td>${escapeHtml(c.company)}</td><td>${shipCell(c)}</td><td>${zoneCell(c)}</td><td>${c.sku}</td><td>${c.total}</td><td>${escapeHtml(c.lock.worker)} · ${escapeHtml(c.lock.id)}</td></tr>`;
       if(c.ex) return `<tr class="ex"><td>✋</td><td></td><td>${escapeHtml(c.key)}</td><td>${escapeHtml(c.company)}</td><td>${shipCell(c)}</td><td>${zoneCell(c)}</td><td>${c.sku}</td><td>${c.total}</td><td>${escapeHtml(c.ex)}</td></tr>`;
-      return `<tr class="cand ${si !== -1 ? 'sel' : ''}" data-canon="${escapeHtml(c.canon)}"><td><input type="checkbox" ${si !== -1 ? 'checked' : ''} tabindex="-1"></td><td>${si !== -1 ? `<span class="slotn">${si + 1}</span>` : ''}</td><td>${escapeHtml(c.key)}</td><td>${escapeHtml(c.company)}</td><td>${shipCell(c)}</td><td>${zoneCell(c)}</td><td>${c.sku}</td><td>${c.total}${c.small ? '<span class="tag-small">소량</span>' : ''}</td><td></td></tr>`;
+      const exc = c.exCut && c.exCut.length;
+      return `<tr class="cand ${si !== -1 ? 'sel' : ''}" data-canon="${escapeHtml(c.canon)}"><td><input type="checkbox" ${si !== -1 ? 'checked' : ''} tabindex="-1"></td><td>${si !== -1 ? `<span class="slotn">${si + 1}</span>` : ''}</td><td>${escapeHtml(c.key)}</td><td>${escapeHtml(c.company)}</td><td>${shipCell(c)}</td><td>${zoneCell(c)}</td><td>${c.sku}</td><td>${exc ? `<s style="color:#94a3b8">${c.total}</s> → <b>${c.exLeft}</b>` : c.total}${c.small ? '<span class="tag-small">소량</span>' : ''}</td><td>${exc ? `<span style="display:inline-block;background:#FFF7ED;color:#C2410C;border:1.5px solid #FDBA74;border-radius:8px;padding:1px 7px;font-weight:800;font-size:12.5px">⚠ 완전분배 ${c.exCut.length}품목 제외 (${escapeHtml(c.exCut.join(', '))}) · 나머지 ${c.exLeft}개 나가요</span>` : ''}</td></tr>`;
     }).join('') || `<tr><td colspan="9" class="muted" style="padding:16px">${sortStatF === 'lock' ? '지금 묶음으로 진행 중인 전표가 없어요' : sortStatF === 'ex' ? '분배 제외 전표가 없어요' : '지금 분배할 수 있는 전표가 없어요'}</td></tr>`;
     $('sortCandBody').querySelectorAll('tr.cand').forEach(tr => tr.onclick = () => toggleSel(tr.getAttribute('data-canon')));
     updateSelInfo();
@@ -7735,10 +7766,17 @@ const videoRec = (function(){
     // 피킹 완료(분배중·완료)된 묶음은 서버가 이미 재고에서 뺐으므로 이 피킹지 수량만큼 되돌려서 '선반에 있던 수량'으로 보여준다
     const pickedAlready = b.status === '분배중' || b.status === '완료';
     const agg = {};
-    b.slots.forEach(s => s.items.forEach(it => {
-      const a = agg[it.code] || (agg[it.code] = { code: it.code, name: it.name, spec: it.spec, total: 0, per: [] });
-      a.total += it.qty; a.per.push(s.slot + ':' + it.qty);
-    }));
+    const slotCut = {}; // 11/30: 완전분배로 빠지는 수량 (칸별)
+    b.slots.forEach(s => {
+      const { nd, ct } = slotNeedCut(s), seen = {};
+      s.items.forEach(it => {
+        if(seen[it.code]) return; seen[it.code] = true;
+        const a = agg[it.code] || (agg[it.code] = { code: it.code, name: it.name, spec: it.spec, total: 0, per: [], cut: [] });
+        const q = nd[it.code] || 0, x = ct[it.code] || 0;
+        a.total += q; if(q) a.per.push(s.slot + ':' + q);
+        if(x){ a.per.push(`<s style="color:#94a3b8">${s.slot}:${x}</s>`); a.cut.push({ slot: s.slot, company: s.company, n: x }); slotCut[s.slot] = (slotCut[s.slot] || 0) + x; }
+      });
+    });
     const rows = Object.values(agg).map(a => { const l = locOf(a.code); let rp = 0; try{ const r = (repairStock.items || {})[a.code]; rp = r && r.l > 0 ? r.l : 0; }catch(e){} let cur = stockQtyOf(stk, a.code); if(cur != null && pickedAlready) cur += a.total; return Object.assign(a, { zone: l ? l.zone : '', seq: l ? l.seq : 9999, rp, cur, short: cur != null && cur < a.total ? a.total - cur : 0, inb: recentInboundOf(stk, a.code), mv: recentMovesOf(stk, a.code), ms: todayShortOf(tsh, a.code) }); })
       .sort((x, y) => x.seq - y.seq || x.code.localeCompare(y.code));
     const total = rows.reduce((s, r) => s + r.total, 0);
@@ -7763,9 +7801,9 @@ const videoRec = (function(){
       .f{ margin-top:5px; font-size:11.5px; color:#334155; }
     </style></head><body>
       <div class="h"><div><div class="t">${title} ${b.id}</div><div class="m">${created} · 피킹: ${escapeHtml(b.worker)} · ${b.slots.length}전표 · ${total}개 · ${title === '묶음 피킹지' ? '피킹 나갈 때 오른쪽 QR을 분배 화면에서 찍기' : '빠진 것만 — 가져와서 그대로 찍으면 돼요 (묶음 QR은 다시 안 찍어도 돼요)'}</div><div class="stk">${stockInfo}</div></div>${qr ? `<img class="qr" src="${qr}">` : ''}</div>
-      <div class="slots">${b.slots.map(s => `<span><b>${s.slot}</b>${escapeHtml(s.company)} (${escapeHtml(s.key)}) · ${s.qty}개</span>`).join('')}</div>
+      <div class="slots">${b.slots.map(s => `<span><b>${s.slot}</b>${escapeHtml(s.company)} (${escapeHtml(s.key)}) · ${slotCut[s.slot] ? `${s.qty - slotCut[s.slot]}개 <span style="color:#C2410C">(완전분배 −${slotCut[s.slot]})</span>` : s.qty + '개'}</span>`).join('')}</div>
       <table><thead><tr><th style="width:8%">위치</th><th>품목 / 규격</th><th class="n" style="width:6%;text-align:center">합계</th><th style="width:11%">칸별</th><th style="width:26%">금일 이동 · 최근 입고</th><th class="s" style="width:8%">현재고</th></tr></thead><tbody>
-      ${rows.map(r => `<tr${r.short ? ' class="low"' : ''}><td>${escapeHtml(r.zone || '—')}</td><td>${escapeHtml(r.name)} ${escapeHtml(r.spec)}${r.seq === 9999 ? ' <span style="color:#94a3b8">(진열순서 없음)</span>' : ''}${r.rp ? ` <b style="color:#B45309">🧵 수선품 ${r.rp}개 먼저</b>` : ''}</td><td class="n">${r.total}</td><td class="per">${r.per.join(' ')}</td><td class="ib">${recentMovesHtml(r.mv, stk && stk.today)}${r.mv && r.mv.length && r.inb && !r.inb.length ? '' : recentInboundHtml(r.inb)}</td><td class="s${r.short ? ' low' : ''}">${r.cur == null ? '—' : r.cur}${r.short ? `<span class="w">⚠ 부족 ${r.short}</span>` : ''}${r.ms ? `<span class="ms" title="${escapeHtml(r.ms.last.company + ' ' + r.ms.last.time)}">⚠ 오늘 미스캔 −${r.ms.short}${r.ms.n > 1 ? ` (${r.ms.n}건)` : ''}</span>` : ''}</td></tr>`).join('')}
+      ${rows.map(r => `<tr${r.short ? ' class="low"' : ''}><td>${escapeHtml(r.zone || '—')}</td><td>${escapeHtml(r.name)} ${escapeHtml(r.spec)}${r.seq === 9999 ? ' <span style="color:#94a3b8">(진열순서 없음)</span>' : ''}${r.rp ? ` <b style="color:#B45309">🧵 수선품 ${r.rp}개 먼저</b>` : ''}${r.cut && r.cut.length ? `<br><b style="color:#C2410C">⚠ ${r.cut.map(x => `${x.slot}번 ${escapeHtml(x.company)} ${x.n}개`).join(', ')} 완전분배 제외 — 피킹하지 마세요</b>` : ''}</td><td class="n">${r.total}</td><td class="per">${r.per.join(' ')}</td><td class="ib">${recentMovesHtml(r.mv, stk && stk.today)}${r.mv && r.mv.length && r.inb && !r.inb.length ? '' : recentInboundHtml(r.inb)}</td><td class="s${r.short ? ' low' : ''}">${r.cur == null ? '—' : r.cur}${r.short ? `<span class="w">⚠ 부족 ${r.short}</span>` : ''}${r.ms ? `<span class="ms" title="${escapeHtml(r.ms.last.company + ' ' + r.ms.last.time)}">⚠ 오늘 미스캔 −${r.ms.short}${r.ms.n > 1 ? ` (${r.ms.n}건)` : ''}</span>` : ''}</td></tr>`).join('')}
       </tbody></table>
       <div class="f">${title === '묶음 피킹지' ? '진열순서 탭 순서대로 정렬 · 합계만 보고 한 바퀴 피킹 → 분배 자리에서 QR을 다시 찍으면 피킹 완료 → 상품을 하나씩 찍으면 칸 번호를 불러줘요' : '진열순서 탭 순서대로 정렬 · 빠진 상품만 가져와서 분배 화면에서 하나씩 찍으면 돼요'}</div>
     </body></html>`;
@@ -7817,10 +7855,10 @@ const videoRec = (function(){
     return out;
   }
   function emptyState(b){
-    const need = {};
-    b.slots.forEach(s => { need[s.slot] = {}; s.items.forEach(it => { need[s.slot][it.code] = (need[s.slot][it.code] || 0) + Number(it.qty || 0); }); });
+    const need = {}, cut = {};
+    b.slots.forEach(s => { const r = slotNeedCut(s); need[s.slot] = r.nd; cut[s.slot] = r.ct; }); // 11/30: 완전분배로 빠지는 건 need에서 뺌
     const p = expandProgress(b, b.progress || {});
-    return { need, counts: p.counts || {}, seq: p.seq || {}, ts: p.ts || {}, ms: p.ms || {}, recorded: p.recorded || {}, failed: p.failed || {}, labeled: p.labeled || {}, partial: p.partial || {}, inspector: p.inspector || '', lastScanAt: p.lastScanAt || 0, log: [] };
+    return { need, cut, counts: p.counts || {}, seq: p.seq || {}, ts: p.ts || {}, ms: p.ms || {}, recorded: p.recorded || {}, failed: p.failed || {}, labeled: p.labeled || {}, partial: p.partial || {}, inspector: p.inspector || '', lastScanAt: p.lastScanAt || 0, log: [] };
   }
   function openBatch(b, stay){
     if(!b) return;
@@ -7838,6 +7876,42 @@ const videoRec = (function(){
     b.slots.forEach(s => { if((slotFull(s.slot) || (st.partial && st.partial[s.slot])) && !st.recorded[s.slot] && !st.failed[s.slot]) enqueueReplay(s.slot); });
   }
   const slotSum = (obj) => Object.values(obj || {}).reduce((a, b) => a + b, 0);
+  // 11/30: 완전분배 목록이 나중에 받아지거나 바뀌면 아직 기록 안 된 칸만 다시 계산
+  function reapplyExCut(){
+    if(!active || !st) return;
+    st.cut = st.cut || {};
+    active.slots.forEach(s => { if(st.recorded[s.slot]) return; const r = slotNeedCut(s); st.need[s.slot] = r.nd; st.cut[s.slot] = r.ct; });
+  }
+  window.__onExclusiveUpdated = () => {
+    try{ if(active && st){ reapplyExCut(); renderRun(); } }catch(e){}
+    try{ if(view === 'pick' && salesCache){ buildCandidates(); renderCandidates(); } }catch(e){}
+  };
+  const cutHas = c => !!(active && st && st.cut && active.slots.some(s => st.cut[s.slot] && st.cut[s.slot][c]));
+  const needHas = c => !!(active && st && active.slots.some(s => (st.need[s.slot] || {})[c] > 0));
+  // 11/30: 완전분배 대상이 아닌 업체 몫(뺐어야 할 상품)을 찍음 → 오피킹처럼
+  function exMispick(c){
+    const cs = active.slots.filter(s => st.cut[s.slot] && st.cut[s.slot][c]);
+    let it = null; active.slots.some(s => (it = (s.items || []).find(i => i.code === c)));
+    const who = cs.map(s => `${s.slot}번 ${s.company}`).join(', ');
+    const over = cs.length && cs.every(s => (st.need[s.slot] || {})[c] > 0); // 배분은 있는데 수량을 넘음
+    const alloc = exAllocText(c);
+    try{ vidNote({ ok:false, code:c, msg: over ? '완전분배 수량 초과' : '완전분배 업체 아님' }); }catch(e){}
+    sortBeep('err');
+    big('err', '✕', over ? '오피킹 · 완전분배 수량 초과' : '오피킹 · 완전분배 업체 아님',
+      `${c} ${it ? (it.name || '') + ' ' + (it.spec || '') : ''} — ${who}${over ? '는 배분 수량을 다 채웠어요' : '는 이 품번 완전분배 대상이 아니에요'}${alloc ? ` (배분: ${alloc})` : ''} → 빼두세요`);
+    say(over ? '오피킹. 완전분배 수량을 넘었어요. 빼두세요' : '오피킹. 완전분배 아닌 업체예요. 빼두세요');
+    logLine(`${c} ✕ 오피킹 · ${over ? '완전분배 수량 초과' : '완전분배 업체 아님'} (${who})`, true); renderRun();
+  }
+  function trimSeq(n, c, k){ // 칸에 더 들어간 만큼 찍은 기록에서 뒤에서부터 뺌
+    const seq = st.seq[n] || [], ts = st.ts[n] || [];
+    for(let i = seq.length - 1; i >= 0 && k > 0; i--){
+      const m = String(seq[i]).match(/^(.+)\*(\d+)$/); const code = m ? m[1] : String(seq[i]);
+      if(code !== c) continue;
+      const q = m ? Number(m[2]) : 1;
+      if(q <= k){ seq.splice(i, 1); if(ts.length > i) ts.splice(i, 1); k -= q; }
+      else { seq[i] = (q - k > 1) ? c + '*' + (q - k) : c; k = 0; }
+    }
+  }
   function slotFull(n){ const need = st.need[n] || {}; return Object.keys(need).every(c => (st.counts[n][c] || 0) >= need[c]); }
   function stageText(){
     if(!active) return '-';
@@ -7864,7 +7938,7 @@ const videoRec = (function(){
       const o = sv[n] && sv[n].bid === active.id ? sv[n] : null;
       const canPartial = !rec && !full && !fail && have > 0 && active.status === '분배중' && !(st.partial && st.partial[n]);
       const q = rec ? ((st.partial && st.partial[n]) ? '✅ 검수완료 (미스캔 제외)' : '✅ 검수완료') : (st.partial && st.partial[n] && !fail) ? ('⏳ ' + ((o && o.note) || '미스캔 제외 완료 처리 중…')) : fail ? `⚠️ 확인 필요 <button class="btn b-red" style="padding:2px 8px;font-size:12px" data-retry="${n}">다시</button>` : full ? ('⏳ ' + ((o && o.note) || '검수기록 저장 중…')) : `${have}/${need}`;
-      html += `<div class="cell ${cls}${leftFilter === n ? ' pick' : ''}" data-slot="${n}"><div class="no">${n}</div><div class="co">${escapeHtml(s.company)}</div><div class="k">${escapeHtml(s.key)}</div><div class="bar"><i style="width:${need ? Math.round(have / need * 100) : 0}%"></i></div><div class="q">${q}</div>${fail ? `<div class="k" style="color:#DC2626">${escapeHtml(fail)}</div>` : ''}${leftFilter === n && canPartial ? `<button class="btn b-red" style="margin-top:6px;padding:4px 8px;font-size:12px;width:100%" data-partial="${n}">⚡ 미스캔 제외 완료</button>` : ''}</div>`;
+      html += `<div class="cell ${cls}${leftFilter === n ? ' pick' : ''}" data-slot="${n}"><div class="no">${n}</div><div class="co">${escapeHtml(s.company)}</div><div class="k">${escapeHtml(s.key)}</div><div class="bar"><i style="width:${need ? Math.round(have / need * 100) : 0}%"></i></div><div class="q">${q}</div>${slotSum(st.cut && st.cut[n]) ? `<div class="k" style="color:${rec ? '#fff' : '#C2410C'};font-weight:800">완전분배 ${slotSum(st.cut[n])}개 제외</div>` : ''}${fail ? `<div class="k" style="color:#DC2626">${escapeHtml(fail)}</div>` : ''}${leftFilter === n && canPartial ? `<button class="btn b-red" style="margin-top:6px;padding:4px 8px;font-size:12px;width:100%" data-partial="${n}">⚡ 미스캔 제외 완료</button>` : ''}</div>`;
     }
     $('sortCells').innerHTML = html;
     $('sortCells').querySelectorAll('[data-partial]').forEach(bt => bt.addEventListener('click', ev => { ev.stopPropagation(); partialSlot(Number(bt.getAttribute('data-partial'))); }));
@@ -8240,7 +8314,7 @@ const videoRec = (function(){
     if(active.status !== '분배중'){ sortBeep('err'); say('끝난 묶음이에요'); return; }
     let t = String(raw || '').trim(); try{ if(containsHangul(t)) t = hangulToEnglish(t); }catch(e){}
     t = t.toUpperCase().replace(/\s+/g, '');
-    const codes = new Set(); active.slots.forEach(s => Object.keys(st.need[s.slot]).forEach(c => codes.add(c)));
+    const codes = new Set(); active.slots.forEach(s => { Object.keys(st.need[s.slot]).forEach(c => codes.add(c)); Object.keys((st.cut && st.cut[s.slot]) || {}).forEach(c => codes.add(c)); }); // 11/30: 완전분배로 뺀 품번도 알아봄
     let c = codes.has(t) ? t : '';
     if(!c){ // 검수 화면과 같은 순서: 별칭표(SF 등) → NTA 끝자리 7/8/9 보정 → HP/FA 꼬리표
       const tries = [];
@@ -8263,9 +8337,11 @@ const videoRec = (function(){
       if(codes.has(base)){ c = base; qty = parseInt(t.slice(11), 10) || 1; }
     }
     if(!c){ vidNote({ ok:false, code:t, msg:'이 묶음에 없는 품번' }); sortBeep('err'); big('err', '✕', '이 묶음에 없는 품번', t); say('없음'); logLine(`${t} ✕ 이 묶음에 없는 품번`, true); renderRun(); return; }
+    if(!needHas(c) && cutHas(c)){ exMispick(c); return; } // 11/30: 전부 완전분배로 뺀 품번
     if(lockSlot){ onLockedScan(c, qty); return; } // 11/22: 전표별 검수 중
     if(qty > 1){ onBundleScan(c, qty); return; }
     const slot = active.slots.map(s => s.slot).sort((a, b) => a - b).find(n => !st.recorded[n] && (st.counts[n][c] || 0) < (st.need[n][c] || 0));
+    if(!slot && cutHas(c)){ exMispick(c); return; } // 11/30: 나머지 칸은 다 찼고, 완전분배로 뺀 칸 몫만 남음
     if(!slot){ vidNote({ ok:false, code:c, msg:'필요 수량 다 참' }); sortBeep('err'); big('err', '✕', '이미 다 찼어요', `${c} — 필요한 수량을 다 찍었어요`); say('다 찼어요'); logLine(`${c} ✕ 필요 수량 다 참`, true); renderRun(); return; }
     if(sortConfirm){ setPending({ c, plan: [{ n: slot, q: 1 }], idx: 0, bundle: false, at: Date.now() }); return; }
     camWatch(c, [slot]); // 11/25: 카메라 확인 — 찍는 순간 화면을 기준으로 지켜봄
@@ -8932,9 +9008,24 @@ const videoRec = (function(){
       try{ documentWorkerMap[normalizeDocKeyForWorkerMap(s.key)] = st.inspector || b.worker; }catch(e){}
       await processDocumentLookup('SORT/' + m[1] + m[2] + m[3] + '/' + m[4]);
       if(canonicalDocKeyJS(currentDocumentKey) !== canon || !items.length) throw new Error('전표를 불러오지 못했어요');
-      try{ if(exclusiveBlocking){ document.getElementById('exclusiveOverlay').style.display = 'none'; exclusiveBlocking = false; throw new Error('완전분배 확인이 필요한 전표예요 → 검수 화면에서 처리'); } }catch(e){ if(e.message.indexOf('완전분배') !== -1) throw e; }
+      // 11/30: 완전분배 경고창은 닫고, 배분 없는 품목은 빼고(배분 수량 넘는 건 배분 수량까지만) 나머지를 기록
+      try{ if(exclusiveBlocking){ document.getElementById('exclusiveOverlay').style.display = 'none'; exclusiveBlocking = false; } }catch(e){}
       // 판매현황이 바뀌었는지 확인 (찍은 수량과 주문 수량이 다르면 넘기지 않음)
       const need = {}; items.forEach(it => need[it.code] = (need[it.code] || 0) + it.orderQty);
+      const cutNow = {};
+      Object.keys(need).forEach(c => { const a = exAllowed(s.company, c, need[c]); if(a < need[c]){ cutNow[c] = need[c] - a; need[c] = a; } });
+      const cutAny = Object.keys(cutNow).length > 0;
+      if(cutAny){
+        try{ reapplyExCut(); }catch(e){}
+        const extra = [];
+        Object.keys(cutNow).forEach(c => { const hv = (st.counts[n] || {})[c] || 0; if(hv > need[c]){ extra.push(`${c} ${hv - need[c]}개`); trimSeq(n, c, hv - need[c]); if(need[c]) st.counts[n][c] = need[c]; else delete st.counts[n][c]; } });
+        if(extra.length){
+          logLine(`${n}번 ${s.company} — 완전분배 대상 아닌 상품이 칸에 들어가 있어요: ${extra.join(', ')} → 칸에서 빼주세요`, true);
+          try{ showToast(`⚠ ${n}번 ${s.company} 칸에서 빼주세요: ${extra.join(', ')} (완전분배 대상 아님)`); }catch(e){}
+          try{ setTimeout(() => say(`${NUM_WORD[n]}번 칸에서 완전분배 상품을 빼주세요`), 1200); }catch(e){}
+        }
+        window.__sortRecTag = (window.__sortRecTag || '') + ' · 완전분배 제외 ' + Object.keys(cutNow).map(c => `${c} ${cutNow[c]}개`).join(', ');
+      }
       const partial = !!(st.partial && st.partial[n]);
       const have = partial ? st.need[n] : (st.counts[n] || {}); // 미스캔 제외면 "찍은 수량"이 아니라 "묶을 때 주문 수량"과 비교
       const diff = Object.keys(Object.assign({}, need, have)).filter(c => (need[c] || 0) !== (have[c] || 0));
@@ -8960,10 +9051,10 @@ const videoRec = (function(){
         scanLogBuffer.forEach(e => { if(e.button || e.skip) return; if(j < ts.length) e.t = ts[j++];
           e.rapid = !!prev && prev.code === e.code && (e.t - prev.t) < RAPID_SCAN_MS; if(e.rapid) scanLogRapidCount++; prev = e; });
       }catch(e){}
-      if(partial){ // 찍은 품목만 남기고 주문 수량을 찍은 수량으로 맞춘 뒤 검수완료 (검수 화면 버튼과 같은 처리)
+      if(partial || cutAny){ // 찍은 품목만 남기고 주문 수량을 찍은 수량으로 맞춘 뒤 검수완료 (검수 화면 버튼과 같은 처리) · 11/30: 완전분배 제외도 같은 방식
         const shortItems = items.filter(it => it.scannedQty < it.orderQty).map(it => ({ code: it.code, orderQty: it.orderQty, scannedQty: it.scannedQty }));
         const scannedIts = items.filter(it => it.scannedQty > 0);
-        if(!scannedIts.length) throw new Error('찍은 상품이 없어서 미스캔 제외 완료를 못 해요');
+        if(!scannedIts.length) throw new Error(partial ? '찍은 상품이 없어서 미스캔 제외 완료를 못 해요' : '완전분배로 전부 빠져서 이 업체로 나갈 상품이 없어요');
         partialCompleteInfo = shortItems.length ? { items: shortItems } : null;
         if(scannedIts.length < items.length){
           items = scannedIts; codeIndex = {}; items.forEach(it => codeIndex[it.code.toUpperCase()] = it);
@@ -8980,7 +9071,7 @@ const videoRec = (function(){
         throw new Error('검수 화면에서 수량이 다 차지 않았어요 (' + short.slice(0, 3).join(', ') + why + ')');
       }
       if(!(await sent)) throw new Error('검수기록 저장 요청이 안 나갔어요 — [다시]');
-      logLine(`${n}번 ${s.company} → 검수기록 보냄${skipLabel ? '' : (directPrint ? ' · 라벨 바로 인쇄' : ' · 라벨 인쇄 대기열')}`);
+      logLine(`${n}번 ${s.company} → 검수기록 보냄${cutAny ? ' · 완전분배 제외 ' + Object.keys(cutNow).map(c => `${c} ${cutNow[c]}개`).join(', ') : ''}${skipLabel ? '' : (directPrint ? ' · 라벨 바로 인쇄' : ' · 라벨 인쇄 대기열')}`);
       st.replayTries && delete st.replayTries[n];
     }catch(err){
       const msg = err.message || String(err);
