@@ -6727,6 +6727,12 @@ const videoRec = (function(){
 @media (max-width:1100px){ #sortApp .recs{ grid-template-columns:repeat(2,1fr); } }
 #sortApp .s-kind{ border:2px solid #161D65; background:#fff; color:#161D65; border-radius:999px; padding:7px 16px; font-weight:900; font-size:14px; cursor:pointer; }
 #sortApp .s-kind b{ display:inline-block; min-width:22px; margin-left:4px; padding:0 6px; border-radius:999px; background:#E0E7FF; color:#161D65; }
+#sortApp .s-rng{ display:inline-flex; align-items:center; gap:5px; border:2px solid #F59E0B; background:#FFFBEB; border-radius:10px; padding:3px 8px; font-weight:800; font-size:13.5px; color:#92400E; }
+#sortApp .s-rng.on{ border-width:3px; box-shadow:0 0 0 3px rgba(245,158,11,.18); }
+#sortApp .s-rng input{ width:52px; border:2px solid #161D65; border-radius:7px; padding:4px; font-size:15px; font-weight:900; text-align:center; color:#111; }
+#sortApp .s-rng button{ border:none; background:#E5E7EB; border-radius:7px; padding:4px 8px; font-weight:800; cursor:pointer; }
+#sortApp .s-qchip{ border:1.5px solid #F59E0B; color:#92400E; background:#fff; border-radius:999px; padding:3px 10px; font-size:12.5px; font-weight:800; cursor:pointer; }
+#sortApp .s-qchip.on{ background:#F59E0B; color:#fff; }
 #sortApp .s-kind.on{ background:#161D65; color:#fff; } #sortApp .s-kind.on b{ background:#F59E0B; color:#111; }
 #sortApp .tag-small{ display:inline-block; margin-left:6px; padding:0 7px; border-radius:6px; background:#FEF3C7; color:#92400E; font-size:12px; font-weight:900; }
 #sortApp .bcard:hover{ border-color:#2563EB; }
@@ -6861,7 +6867,8 @@ const videoRec = (function(){
           <button class="s-kind on" data-kind="mid">📦 10~100개 <b id="sortKindMid">0</b></button>
           <button class="s-kind" data-kind="small">🧺 소량 1~9개 <b id="sortKindSmall">0</b></button>
           <button class="s-kind" data-kind="all">전체 <b id="sortKindAll">0</b></button>
-          <span class="muted">· 칸에는 섞어서 담아도 돼요 (고른 건 탭을 바꿔도 유지)</span>
+          <button class="s-kind" data-kind="range" id="sortKindRange" style="display:none">🔢 직접 <span id="sortKindRangeT"></span> <b id="sortKindRangeN">0</b></button>
+          <span class="muted" id="sortKindNote">· 칸에는 섞어서 담아도 돼요 (고른 건 탭을 바꿔도 유지)</span>
         </div>
         <div class="s-row" style="margin-bottom:10px;" id="sortStatRow">
           <b style="font-size:13.5px;">보기</b>
@@ -6874,6 +6881,8 @@ const videoRec = (function(){
         <div class="s-row" style="margin-bottom:10px;">
           <select class="f" id="sortZone"><option value="">진열구역: 전체</option></select>
           <select class="f" id="sortShip"><option value="">배송구역: 전체</option></select>
+          <span class="s-rng" id="sortRng">🔢 수량 <input type="text" id="sortQMin" inputmode="numeric" autocomplete="off" placeholder="—"> ~ <input type="text" id="sortQMax" inputmode="numeric" autocomplete="off" placeholder="—"> 개 <button type="button" id="sortQClr" title="수량 범위 지우기">✕ 지우기</button></span>
+          <button type="button" class="s-qchip" data-q="1-9">1~9</button><button type="button" class="s-qchip" data-q="10-30">10~30</button><button type="button" class="s-qchip" data-q="30-100">30~100</button>
           <input type="text" id="sortSearch" placeholder="업체·전표번호 검색" style="flex:1; min-width:160px;">
           <button class="btn b-line" id="sortRefresh">🔄 새로고침</button>
         </div>
@@ -7204,7 +7213,7 @@ const videoRec = (function(){
   })();
 
   /* ---------- 스캐너 입력은 항상 분배 입력칸으로 (검수 엔진 입력칸으로 새지 않게) ---------- */
-  const isTypingField = el => el && (el.id === 'sortSearch' || el.id === 'sortKakaoText' || el.id === 'ptlTotal' || el.id === 'ptlSlots');
+  const isTypingField = el => el && (el.id === 'sortSearch' || el.id === 'sortQMin' || el.id === 'sortQMax' || el.id === 'sortKakaoText' || el.id === 'ptlTotal' || el.id === 'ptlSlots');
   window.addEventListener('keydown', e => {
     if(app.style.display === 'none') return;
     const el = document.activeElement;
@@ -7323,11 +7332,53 @@ const videoRec = (function(){
   /* 11/16: 10~100개 / 소량 1~9개 / 전체 탭 */
   let sortKind = 'mid';
   try{ sortKind = localStorage.getItem('sortKind') || 'mid'; }catch(e){}
-  const kindOk = c => sortKind === 'all' || (sortKind === 'small' ? c.small : !c.small);
+  /* 11/30: 수량 범위 직접 입력 (예: 5 ~ 20) — 적으면 위 탭 대신 이 범위로 거름 · 실제 나갈 수량(완전분배 뺀 수량) 기준 */
+  let qMin = null, qMax = null;
+  try{ const v = JSON.parse(localStorage.getItem('sortQRange') || 'null'); if(v){ qMin = v[0] == null ? null : Number(v[0]); qMax = v[1] == null ? null : Number(v[1]); } }catch(e){}
+  const rangeOn = () => qMin != null || qMax != null;
+  const qOf = c => (c.exCut && c.exCut.length) ? c.exLeft : c.total;
+  const inRange = c => { const q = qOf(c); return (qMin == null || q >= qMin) && (qMax == null || q <= qMax); };
+  const rangeTxt = () => qMin != null && qMax != null ? `${qMin}~${qMax}개` : qMin != null ? `${qMin}개 이상` : `${qMax}개 이하`;
+  const kindOk = c => rangeOn() ? inRange(c) : (sortKind === 'all' || (sortKind === 'small' ? c.small : !c.small));
+  function syncRangeUi(){
+    const on = rangeOn();
+    $('sortQMin').value = qMin == null ? '' : qMin; $('sortQMax').value = qMax == null ? '' : qMax;
+    $('sortRng').classList.toggle('on', on);
+    $('sortKindRange').style.display = on ? '' : 'none';
+    $('sortKindRangeT').textContent = on ? rangeTxt() : '';
+    document.querySelectorAll('#sortKindRow .s-kind').forEach(x => x.classList.toggle('on', on ? x.id === 'sortKindRange' : x.getAttribute('data-kind') === sortKind));
+    document.querySelectorAll('#sortKindRow .s-kind:not(#sortKindRange)').forEach(x => x.style.opacity = on ? '.45' : '');
+    $('sortKindNote').textContent = on ? '· 수량을 적어서 위 버튼 대신 이 범위로 걸러요 (✕ 지우기 → 원래대로)' : '· 칸에는 섞어서 담아도 돼요 (고른 건 탭을 바꿔도 유지)';
+    document.querySelectorAll('#sortApp .s-qchip').forEach(x => { const [a, b] = x.getAttribute('data-q').split('-').map(Number); x.classList.toggle('on', qMin === a && qMax === b); });
+    document.querySelectorAll('#sortRecKindRow .s-kind').forEach(x => { x.style.opacity = on ? '.45' : ''; x.title = on ? `지금은 수량 ${rangeTxt()}로 추천해요` : ''; });
+  }
+  setTimeout(syncRangeUi, 0);
+  function setRange(a, b, fromInput){
+    const num = v => { const t = String(v == null ? '' : v).replace(/[^0-9]/g, ''); return t === '' ? null : Number(t); };
+    qMin = num(a); qMax = num(b);
+    if(qMin != null && qMax != null && qMin > qMax && !fromInput){ const t = qMin; qMin = qMax; qMax = t; }
+    try{ localStorage.setItem('sortQRange', JSON.stringify(rangeOn() ? [qMin, qMax] : null)); }catch(e){}
+    if(fromInput){ // 치는 중에는 입력칸 값을 건드리지 않음
+      $('sortRng').classList.toggle('on', rangeOn()); $('sortKindRange').style.display = rangeOn() ? '' : 'none'; $('sortKindRangeT').textContent = rangeOn() ? rangeTxt() : '';
+      document.querySelectorAll('#sortKindRow .s-kind').forEach(x => x.classList.toggle('on', rangeOn() ? x.id === 'sortKindRange' : x.getAttribute('data-kind') === sortKind));
+      document.querySelectorAll('#sortKindRow .s-kind:not(#sortKindRange)').forEach(x => x.style.opacity = rangeOn() ? '.45' : '');
+      document.querySelectorAll('#sortApp .s-qchip').forEach(x => { const [p, q] = x.getAttribute('data-q').split('-').map(Number); x.classList.toggle('on', qMin === p && qMax === q); });
+      document.querySelectorAll('#sortRecKindRow .s-kind').forEach(x => x.style.opacity = rangeOn() ? '.45' : '');
+    } else syncRangeUi();
+    try{ recOpen = null; }catch(e){}
+    renderCandidates();
+  }
+  $('sortQMin').oninput = () => setRange($('sortQMin').value, $('sortQMax').value, true);
+  $('sortQMax').oninput = () => setRange($('sortQMin').value, $('sortQMax').value, true);
+  [$('sortQMin'), $('sortQMax')].forEach(el => { el.onblur = () => setTimeout(syncRangeUi, 0); el.onkeydown = e => { if(e.key === 'Enter' || e.key === 'Escape'){ e.preventDefault(); if(e.key === 'Escape') setRange(null, null); syncRangeUi(); scan.focus(); } }; });
+  $('sortQClr').onclick = () => { setRange(null, null); scan.focus(); };
+  document.querySelectorAll('#sortApp .s-qchip').forEach(x => x.onclick = () => { const [a, b] = x.getAttribute('data-q').split('-'); setRange(a, b); scan.focus(); });
   document.querySelectorAll('#sortKindRow .s-kind').forEach(b => {
     b.classList.toggle('on', b.getAttribute('data-kind') === sortKind);
+    if(b.id === 'sortKindRange'){ b.onclick = () => scan.focus(); return; }
     b.onclick = () => { sortKind = b.getAttribute('data-kind'); try{ localStorage.setItem('sortKind', sortKind); }catch(e){}
-      document.querySelectorAll('#sortKindRow .s-kind').forEach(x => x.classList.toggle('on', x === b)); renderCandidates(); scan.focus(); };
+      if(rangeOn()){ qMin = qMax = null; try{ localStorage.setItem('sortQRange', 'null'); }catch(e){} recOpen = null; } // 위 버튼을 누르면 직접 범위는 지움
+      syncRangeUi(); renderCandidates(); scan.focus(); };
   });
   /* 11/17: 진열 구역 (진열순서 탭) — 전표의 대표 구역 = 상품 수량이 가장 많이 있는 구역 (A-1, A-3 → 큰 구역 "A") */
   const UNSET = '미지정';
@@ -7370,7 +7421,8 @@ const videoRec = (function(){
     $('sortKindSmall').textContent = candidates.filter(c => c.small && free(c)).length;
     $('sortKindAll').textContent = candidates.filter(free).length;
     const ok = candidates.filter(c => kindOk(c) && free(c)).length;
-    const kindTxt = sortKind === 'small' ? '소량 1~9개' : sortKind === 'all' ? '1~100개' : '10~100개 · 한 품목 40개 이상 제외';
+    const kindTxt = rangeOn() ? '수량 ' + rangeTxt() : sortKind === 'small' ? '소량 1~9개' : sortKind === 'all' ? '1~100개' : '10~100개 · 한 품목 40개 이상 제외';
+    try{ $('sortKindRangeN').textContent = candidates.filter(c => inRange(c) && free(c)).length; }catch(e){}
     $('sortPickInfo').textContent = salesCache ? `분배 대상 ${ok}장 (${kindTxt}) · 판매현황 ${salesCacheFetchedAt ? new Date(salesCacheFetchedAt).toLocaleTimeString('ko-KR',{hour12:false}) : ''} 기준` : '판매현황을 받는 중…';
     $('sortCandBody').innerHTML = list.map(c => {
       const si = selected.indexOf(c.canon);
@@ -7416,7 +7468,7 @@ const videoRec = (function(){
   $('sortRecAgain').onclick = () => { recOpen = null; refreshAll(); };
   let recKind = 'mid';
   try{ const v = localStorage.getItem('sortRecKind'); if(['mid', 'small', 'all'].indexOf(v) !== -1) recKind = v; }catch(e){}
-  const recKindOk = c => recKind === 'all' || (recKind === 'small' ? c.small : !c.small);
+  const recKindOk = c => rangeOn() ? inRange(c) : (recKind === 'all' || (recKind === 'small' ? c.small : !c.small)); // 11/30: 수량 범위를 적었으면 추천도 그 범위로
   document.querySelectorAll('#sortRecKindRow .s-kind').forEach(b => {
     b.classList.toggle('on', b.getAttribute('data-rkind') === recKind);
     b.onclick = () => { recKind = b.getAttribute('data-rkind'); try{ localStorage.setItem('sortRecKind', recKind); }catch(e){}
@@ -7495,7 +7547,7 @@ const videoRec = (function(){
         <div class="co">${r.slips.map(c => escapeHtml(c.company)).join(' · ')}</div>
         ${recKind === 'all' && r.slips.some(c => c.small) ? `<span class="ov" style="background:#FEF3C7;color:#92400E;margin-right:4px">소량 ${r.slips.filter(c => c.small).length}장 포함</span>` : ''}<span class="ov">겹치는 품번 ${st.ov}개 → 피킹지 ${st.kinds}줄</span>
         <button class="btn ${on ? 'b-navy' : 'b-line'}" data-rec="${escapeHtml(r.id)}">${on ? '▼ 아래에서 고르기' : '보기'}</button></div>`;
-    }).join('') : `<div class="muted" style="padding:6px 2px">${recKind === 'small' ? '소량(1~9개) ' : recKind === 'mid' ? '10~100개 ' : ''}지금 추천할 전표가 없어요 (진열순서 탭이 비어 있으면 전부 "미지정"으로 빠져요)</div>`;
+    }).join('') : `<div class="muted" style="padding:6px 2px">${rangeOn() ? '수량 ' + rangeTxt() + ' ' : recKind === 'small' ? '소량(1~9개) ' : recKind === 'mid' ? '10~100개 ' : ''}지금 추천할 전표가 없어요 (진열순서 탭이 비어 있으면 전부 "미지정"으로 빠져요)</div>`;
     $('sortRecUnset').innerHTML = !unset.length ? '' : recBasis === 'ship'
       ? `<span class="zt u">배송구역 없음</span> ${unset.length}장 · 거래처등록에 배송구역이 없는 업체 — 거래처등록을 채우면 추천에 들어가요 (아래 목록에서 직접 골라 담기는 그대로 돼요)`
       : `<span class="zt u">미지정</span> ${unset.length}장 · 진열순서 탭에 없는 상품만 있는 전표 — 진열순서 탭을 채우면 추천에 들어가요 (아래 목록에서 직접 골라 담기는 그대로 돼요)`;
