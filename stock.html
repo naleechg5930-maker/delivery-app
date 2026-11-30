@@ -54,6 +54,20 @@
   h2{font-size:17px;margin:0 0 6px;color:var(--navy)}
   table{width:100%;border-collapse:collapse;font-size:13px}
   td,th{border-bottom:1px solid var(--line);padding:6px 4px;text-align:left}
+  .tag.실사조정{background:#C2410C}
+  .big.adj{cursor:pointer;outline:3px solid transparent;transition:outline-color .15s}
+  .big.adj:active{outline-color:#F59E0B}
+  .big .edit{display:block;font-size:12.5px;font-weight:800;color:#FDE68A;text-align:right;margin-top:-4px}
+  .adjbar{margin:-2px 0 10px;background:#FFF7ED;border:2px solid #FDBA74;color:#9A3412;border-radius:12px;padding:9px 12px;font-weight:800;font-size:14px;line-height:1.5}
+  .adjbar a{color:#9A3412;font-weight:800}
+  .badge{display:inline-block;background:#DC2626;color:#fff;border-radius:999px;font-size:12px;font-weight:900;padding:0 7px;margin-left:4px;vertical-align:1px}
+  #adjWrap{position:fixed;inset:0;z-index:60;background:rgba(15,23,42,.55);display:flex;align-items:flex-end}
+  #adjWrap.hidden{display:none}
+  #adjBox{background:#fff;width:100%;max-width:560px;margin:0 auto;border-radius:20px 20px 0 0;padding:16px 16px 20px;max-height:92vh;overflow:auto}
+  #adjBox .pm{width:56px;height:56px;border-radius:14px;border:2px solid var(--navy);background:#fff;font-size:28px;font-weight:900;color:var(--navy);cursor:pointer;font-family:inherit}
+  #adjQty{flex:1;height:60px;border:3px solid var(--navy);border-radius:14px;text-align:center;font-size:34px;font-weight:900;font-family:inherit;min-width:0}
+  .adjrow{border-bottom:1px solid var(--line);padding:10px 0}
+  .adjrow.off{opacity:.55}
   .tag{display:inline-block;white-space:nowrap;font-size:12px;font-weight:800;border-radius:6px;padding:2px 6px;color:#fff}
   .tag.입고{background:var(--in)} .tag.반품{background:var(--ok)} .tag.기타이동{background:var(--ok)}
   .line.mv .v{color:var(--ok)}
@@ -87,9 +101,22 @@
 </header>
 <nav>
   <button type="button" id="tabFind" class="on">조회</button>
-  <button type="button" id="tabReg">등록</button>
+  <button type="button" id="tabReg">등록<span id="adjBadge" class="badge" style="display:none"></span></button>
 </nav>
 
+<div id="adjWrap" class="hidden"><div id="adjBox">
+  <div style="font-weight:900;font-size:18px;color:var(--navy)">📝 실제 수량 고치기</div>
+  <div id="adjItem" class="hint" style="margin:2px 0 10px"></div>
+  <div style="display:flex;justify-content:space-between;font-size:15px;padding:8px 0;border-bottom:1px solid var(--line)"><span>지금 있어야 할 수량</span><b id="adjNow"></b></div>
+  <div style="font-weight:800;margin:12px 0 6px">선반에 실제로 있는 수량</div>
+  <div style="display:flex;align-items:center;gap:10px"><button type="button" class="pm" id="adjMinus">−</button><input type="text" id="adjQty" inputmode="numeric" autocomplete="off"><button type="button" class="pm" id="adjPlus">+</button></div>
+  <button type="button" id="adjZero" style="width:100%;margin-top:10px;border:2px solid var(--err);color:var(--err);background:#fff;border-radius:10px;padding:9px;font-weight:900;font-size:15px;font-family:inherit;cursor:pointer">0개 (없음)</button>
+  <div id="adjDiff" style="margin-top:12px;border-radius:12px;padding:10px 12px;font-weight:900;font-size:16px;text-align:center"></div>
+  <div id="adjWarn"></div>
+  <div style="margin-top:12px;display:flex;align-items:center;gap:8px"><span style="font-weight:800;white-space:nowrap">이름</span><input type="text" id="adjWho" placeholder="고친 사람 이름" autocomplete="off" style="padding:9px;font-size:16px"></div>
+  <div id="adjErr"></div>
+  <div style="display:flex;gap:8px;margin-top:14px"><button type="button" class="btn ghost" id="adjCancel" style="flex:1">취소</button><button type="button" class="btn primary" id="adjSave" style="flex:2">저장 → 모두에게 반영</button></div>
+</div></div>
 <div id="sheetWrap" class="hidden">
   <div class="sheetDim" id="sheetDim"></div>
   <div class="sheet"><div class="grab"></div><div id="sheetBody"></div><button type="button" class="btn ghost" id="sheetClose" style="width:100%;margin-top:12px">닫기</button></div>
@@ -118,6 +145,11 @@
 
 <!-- ===================== 등록 ===================== -->
 <section id="viewReg" class="hidden">
+  <div class="panel" id="adjPanel" style="border:3px solid #F59E0B">
+    <h2>📝 실사 조정 내역 <span id="adjPanelCnt"></span></h2>
+    <div class="hint">조회 화면에서 현재고를 눌러 고친 내역이에요. <b>1번 마감재고 올리기 전에 ERP(이카운트)에도 똑같이 고치고 [ERP 반영했어요]를 눌러주세요.</b> 안 고치면 다음 날 원래 수량으로 돌아가요.</div>
+    <div id="adjList" class="hint" style="margin-top:6px">불러오는 중...</div>
+  </div>
   <div class="panel">
     <h2>1. 전날 마감재고 (매일 아침 1번)</h2>
     <div class="hint">이카운트 <b>창고별재고현황</b>을 <b>전날 날짜로 조회</b>한 화면을 붙여넣으세요. 메뉴까지 통째로(Ctrl+A) 긁어도 표 부분만 알아서 읽어요. 등록하면 기존 재고현황은 통째로 바뀌어요.</div>
@@ -204,9 +236,9 @@ function showTab(which){
   $('tabReg').classList.toggle('on', which === 'reg');
   $('viewFind').classList.toggle('hidden', which !== 'find');
   $('viewReg').classList.toggle('hidden', which !== 'reg');
-  if(which === 'reg'){ stopCamera(); loadBatches(); loadRepair(); }
+  if(which === 'reg'){ stopCamera(); loadBatches(); loadRepair(); loadAdjusts(); }
 }
-$('tabFind').addEventListener('click', () => showTab('find'));
+$('tabFind').addEventListener('click', () => { showTab('find'); try{ if(lastCode && stock && stock.items) showItem(lastCode, true); }catch(e){} });
 $('tabReg').addEventListener('click', () => showTab('reg'));
 
 /* ---------- 서버 ---------- */
@@ -413,7 +445,8 @@ function showItem(code, quiet){
   let html = `<div class="panel result">
     <div class="code">${esc(code)}</div>
     <div class="name">${esc(it.n || '')}${it.s ? ' / ' + esc(it.s) : ''}</div>
-    <div class="big"><span class="lab">지금 있어야 할 수량<span style="display:block;font-size:12px;color:#c9cdf0;font-weight:500">선반 기준</span></span><span class="num">${fmt(expected)}</span></div>
+    <div class="big adj" id="adjBig" role="button" title="눌러서 실제 수량으로 고치기"><span class="lab">지금 있어야 할 수량<span style="display:block;font-size:12px;color:#c9cdf0;font-weight:500">선반 기준</span></span><span class="num">${fmt(expected)}<span class="edit">✏️ 눌러서 고치기</span></span></div>
+    ${adjBarHtml(it)}
     <div class="line"><span>전날 마감재고<span class="sm">${esc(md(stock.baseDate))} 마감</span></span><span class="v">${fmt(b + r)}</span></div>`; // 10/25: 기타이동은 따로 줄을 만들지 않고 마감재고에 합쳐서 보여준다
   html += inboundHtml(it, i);
   html += `<div class="line out"><span>− 피킹완료<span class="sm">이미 선반에서 가져간 수량 (검수완료 포함)</span></span><span class="v">${k ? '−' + fmt(k) : '0'}</span></div>
@@ -433,6 +466,8 @@ function showItem(code, quiet){
   $('resultArea').innerHTML = html;
   $('resultArea').querySelectorAll('.chip[data-code]').forEach(btn => btn.addEventListener('click', () => showItem(btn.dataset.code)));
   $('liveBtn').addEventListener('click', () => openLiveSheet(code));
+  $('adjBig').addEventListener('click', () => openAdjust(code));
+  $('resultArea').querySelectorAll('a[data-undo]').forEach(a => a.addEventListener('click', e => { e.preventDefault(); undoAdjust(a.dataset.undo, a.dataset.erp === '1'); }));
   if(!quiet) $('codeInput').value = code;
 }
 
@@ -445,6 +480,8 @@ function moveSummary(it){
 }
 function moveLabel(src){
   const s = String(src || '');
+  const aj = parseAdj(s);
+  if(aj) return { from:'', to:'', slip:'', kind:'실사조정', text: `${aj.before}→${aj.actual} · ${aj.who}` };
   const m = s.match(/\((.*?)→(.*)\)\s*$/);
   const from = m ? m[1].replace(/\(\d+\)/g, '').trim() : '';
   const to = m ? m[2].replace(/\(\d+\)/g, '').trim() : '';
@@ -478,7 +515,7 @@ function openLiveSheet(code){
       const L = moveLabel(x[1]);
       const isToday = x[0] === ms.today;
       return `<div style="display:flex;justify-content:space-between;gap:8px;padding:5px 0;border-top:1px dashed #E2E8F0;font-size:13px">
-        <span>${isToday ? '<b style="color:#15803D">금일</b>' : esc(md(x[0]))} · <span class="tag ${L.kind}" style="font-size:11px">${L.kind}</span> ${esc(L.from || '')}${L.from ? ' → ' : ''}${esc(L.to || '')}${L.slip ? `<span style="color:#94A3B8"> · ${esc(L.slip)}</span>` : ''}</span>
+        <span>${isToday ? '<b style="color:#15803D">금일</b>' : esc(md(x[0]))} · <span class="tag ${L.kind}" style="font-size:11px">${L.kind}</span> ${L.text ? esc(L.text) + ' ' : ''}${esc(L.from || '')}${L.from ? ' → ' : ''}${esc(L.to || '')}${L.slip ? `<span style="color:#94A3B8"> · ${esc(L.slip)}</span>` : ''}</span>
         <b style="white-space:nowrap">${sign(Number(x[2]) || 0)}</b></div>`;
     }).join('');
     moveHtml = `<div class="st" style="display:block"><div style="display:flex;align-items:center;gap:10px"><span class="dot" style="background:#0D9488"></span>
@@ -927,6 +964,132 @@ $('repairUploadBtn').addEventListener('click', async () => {
 });
 loadRepair();
 
+/* ---------- 11/30: 실사 조정 — 현재고를 눌러 실제 수량으로 고치면 모든 기기·피킹지에 반영 ---------- */
+function parseAdj(src){ // "실사조정 5→2 · 이시안 · ADJ-1130212501-123"
+  const m = String(src || '').match(/^실사조정\s+(-?\d+)→(-?\d+)\s*·\s*(.*?)\s*·\s*(ADJ-[\w-]+)/);
+  return m ? { before: Number(m[1]), actual: Number(m[2]), who: m[3], id: m[4] } : null;
+}
+let adjList = null; // 서버 내역 (ERP 반영 여부 확인용)
+function adjBarHtml(it){
+  const list = (it.mv || []).map(x => ({ x, a: parseAdj(x[1]) })).filter(o => o.a);
+  if(!list.length) return '';
+  return list.map(({ x, a }) => {
+    const d = a.actual - a.before;
+    const info = adjList && adjList.find(r => r.id === a.id);
+    const erp = info && info.erp;
+    return `<div class="adjbar">📝 ${x[0] === businessToday() ? '' : esc(md(x[0])) + ' '}${esc(x[3] || '')} ${esc(a.who)} 실사 조정 <b>${fmt(a.before)} → ${fmt(a.actual)} (${d > 0 ? '+' : ''}${fmt(d)})</b><br>
+      <span style="font-weight:600;font-size:12.5px">다른 사람 핸드폰·피킹지 현재고에도 반영돼요${erp ? ' · ERP 반영 ✔' : ''} · <a href="#" data-undo="${esc(a.id)}" data-erp="${erp ? 1 : 0}">되돌리기</a></span></div>`;
+  }).join('');
+}
+let adjCode = '', adjNowQty = 0;
+function adjWho(){ try{ return localStorage.getItem('stockWho') || ''; }catch(e){ return ''; } }
+function openAdjust(code){
+  if(!stock || !stock.items) return;
+  const it = stock.items[code] || {};
+  adjCode = code;
+  adjNowQty = it.e != null ? it.e : (it.b || 0) + (it.r || 0) + (it.i || 0) - (it.k || 0);
+  $('adjItem').textContent = `${code} ${it.n || ''}${it.s ? ' / ' + it.s : ''}`;
+  $('adjNow').textContent = fmt(adjNowQty);
+  $('adjQty').value = String(Math.max(0, adjNowQty));
+  $('adjWho').value = adjWho();
+  $('adjErr').innerHTML = '';
+  const st = it.st || {};
+  const ing = (st.ing || []);
+  $('adjWarn').innerHTML = ing.length ? `<div class="note" style="font-weight:700">⚠ 지금 피킹 중인 전표가 있어요 (${ing.map(x => esc(x[0]) + ' ' + fmt(x[1]) + (x[2] ? ' · ' + esc(x[2]) : '')).join(', ')}) — 이미 들고 갔으면 그만큼 선반에 없어요. 확인하고 고쳐주세요</div>` : '';
+  adjRefresh();
+  $('adjWrap').classList.remove('hidden');
+  setTimeout(() => { try{ $('adjQty').focus(); $('adjQty').select(); }catch(e){} }, 50);
+}
+function adjVal(){ const t = String($('adjQty').value).replace(/[^0-9]/g, ''); return t === '' ? null : Number(t); }
+function adjRefresh(){
+  const v = adjVal(), el = $('adjDiff');
+  if(v == null){ el.style.background = '#F1F5F9'; el.style.color = '#475569'; el.textContent = '실제 수량을 넣어주세요'; return; }
+  const d = v - adjNowQty;
+  el.style.background = d < 0 ? '#FEF2F2' : d > 0 ? '#ECFDF5' : '#F1F5F9';
+  el.style.color = d < 0 ? '#B91C1C' : d > 0 ? '#047857' : '#475569';
+  el.innerHTML = d ? `${fmt(adjNowQty)}개 → ${fmt(v)}개 · <span style="font-size:20px">${d > 0 ? '+' : ''}${fmt(d)}</span>` : '지금 수량과 같아요';
+}
+$('adjQty').addEventListener('input', adjRefresh);
+$('adjQty').addEventListener('keydown', e => { if(e.key === 'Enter'){ e.preventDefault(); $('adjSave').click(); } });
+$('adjMinus').addEventListener('click', () => { const v = adjVal() || 0; $('adjQty').value = String(Math.max(0, v - 1)); adjRefresh(); });
+$('adjPlus').addEventListener('click', () => { const v = adjVal() || 0; $('adjQty').value = String(v + 1); adjRefresh(); });
+$('adjZero').addEventListener('click', () => { $('adjQty').value = '0'; adjRefresh(); });
+$('adjCancel').addEventListener('click', () => $('adjWrap').classList.add('hidden'));
+$('adjWrap').addEventListener('click', e => { if(e.target === $('adjWrap')) $('adjWrap').classList.add('hidden'); });
+$('adjSave').addEventListener('click', async () => {
+  const v = adjVal(), who = $('adjWho').value.trim();
+  const err = t => { $('adjErr').innerHTML = `<div class="status err" style="margin-top:8px">${esc(t)}</div>`; };
+  if(v == null) return err('실제 수량을 넣어주세요.');
+  if(!who) return err('이름을 넣어주세요 (누가 고쳤는지 남겨요).');
+  if(v === adjNowQty) return err('지금 수량과 같아서 고칠 게 없어요.');
+  try{ localStorage.setItem('stockWho', who); }catch(e){}
+  const it = stock.items[adjCode] || {};
+  const btn = $('adjSave'); btn.disabled = true; btn.textContent = '저장 중…';
+  try{
+    const res = await postJsonRetry({ type: 'stockAdjust', code: adjCode, name: it.n || '', spec: it.s || '', before: adjNowQty, actual: v, who });
+    if(!res.ok) throw new Error(res.error || '알 수 없는 오류');
+    $('adjWrap').classList.add('hidden');
+    const code = adjCode;
+    if(res.same) setStatus('findStatus', 'info', `서버 기준으로도 이미 ${fmt(res.actual)}개라 안 고쳤어요.`);
+    else setStatus('findStatus', 'ok', `📝 ${code} ${fmt(res.before)} → ${fmt(res.actual)} (${res.diff > 0 ? '+' : ''}${fmt(res.diff)}) 저장했어요 · 모두에게 반영돼요${res.before !== adjNowQty ? ` (그 사이 서버 기준 수량이 ${fmt(res.before)}개였어요)` : ''}`);
+    loadAdjusts();
+    await loadStock(true);
+    if(stock && stock.items && lastCode === code) showItem(code, true);
+  }catch(e){ err('저장 실패: ' + e.message + ' — 다시 눌러주세요'); }
+  finally{ btn.disabled = false; btn.textContent = '저장 → 모두에게 반영'; }
+});
+async function undoAdjust(id, erpDone){
+  erpDone = erpDone || !!(adjList || []).some(r => r.id === id && r.erp);
+  const who = adjWho() || (prompt('되돌리는 사람 이름') || '').trim();
+  if(!who) return;
+  if(!confirm(`이 실사 조정을 되돌릴까요?\n수량이 고치기 전으로 돌아가요.${erpDone ? '\n\n⚠ ERP에 이미 반영했다고 표시된 건이에요. ERP도 다시 원래대로 고쳐주세요.' : ''}`)) return;
+  try{ localStorage.setItem('stockWho', who); }catch(e){}
+  const res = await postJsonRetry({ type: 'stockAdjustUndo', id, who }).catch(e => ({ ok:false, error:e.message }));
+  if(!res.ok){ alert('되돌리기 실패: ' + res.error); return; }
+  loadAdjusts();
+  await loadStock(true);
+  if(lastCode && stock && stock.items) showItem(lastCode, true);
+  try{ loadBatches(); }catch(e){}
+}
+async function setAdjErp(id, on){
+  let who = adjWho();
+  if(on && !who){ who = (prompt('ERP 반영한 사람 이름') || '').trim(); if(!who) return; try{ localStorage.setItem('stockWho', who); }catch(e){} }
+  const res = await postJsonRetry({ type: 'stockAdjustErp', id, on, who }).catch(e => ({ ok:false, error:e.message }));
+  if(!res.ok){ alert('저장 실패: ' + res.error); return; }
+  loadAdjusts();
+}
+function renderAdjusts(){
+  const list = adjList || [];
+  const todo = list.filter(r => !r.undone && !r.erp).length;
+  $('adjBadge').style.display = todo ? '' : 'none'; $('adjBadge').textContent = todo;
+  $('adjPanelCnt').innerHTML = todo ? `<span class="badge" style="font-size:12px">ERP 미반영 ${todo}</span>` : '';
+  if(!list.length){ $('adjList').textContent = '최근 7일 동안 고친 내역이 없어요.'; return; }
+  $('adjList').innerHTML = list.map(r => {
+    const d = r.diff;
+    const col = d < 0 ? '#DC2626' : '#16A34A';
+    const act = r.undone ? `<div style="margin-top:6px;font-size:12.5px;color:#64748B;font-weight:700">↩ 되돌림 (${esc(r.undone)})</div>`
+      : r.erp ? `<div style="display:flex;gap:8px;margin-top:7px;align-items:center"><span style="flex:1;text-align:center;background:#DCFCE7;color:#166534;border-radius:8px;padding:7px;font-weight:800;font-size:13px">✔ ERP 반영 완료 (${esc(r.erp)})</span><a href="#" data-erpoff="${esc(r.id)}" style="font-size:12px;color:#64748B">취소</a></div>`
+      : `<div style="display:flex;gap:8px;margin-top:7px"><button type="button" class="btn ghost" data-erp="${esc(r.id)}" style="flex:1;padding:8px;font-size:14px">☐ ERP 반영했어요</button><button type="button" class="btn danger" data-undo="${esc(r.id)}" style="padding:8px 12px">되돌리기</button></div>`;
+    return `<div class="adjrow${r.undone || r.erp ? ' off' : ''}">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><b style="font-size:15px;color:var(--text)">${esc(r.code)}</b><span style="font-weight:900;font-size:16px;color:${col};white-space:nowrap${r.undone ? ';text-decoration:line-through' : ''}">${fmt(r.before)} → ${fmt(r.actual)} (${d > 0 ? '+' : ''}${fmt(d)})</span></div>
+      <div style="font-size:12.5px;color:#64748B">${esc(r.name)}${r.spec ? ' / ' + esc(r.spec) : ''} · ${esc(r.at)} · ${esc(r.who)}</div>${act}</div>`;
+  }).join('') + `<div style="font-size:12px;color:#94A3B8;margin-top:6px">최근 7일치 · 반영 완료·되돌린 건 흐리게</div>`;
+  $('adjList').querySelectorAll('button[data-erp]').forEach(b => b.addEventListener('click', () => { b.disabled = true; setAdjErp(b.dataset.erp, true); }));
+  $('adjList').querySelectorAll('a[data-erpoff]').forEach(a => a.addEventListener('click', e => { e.preventDefault(); if(confirm('ERP 반영 표시를 취소할까요?')) setAdjErp(a.dataset.erpoff, false); }));
+  $('adjList').querySelectorAll('button[data-undo]').forEach(b => b.addEventListener('click', () => undoAdjust(b.dataset.undo, false)));
+}
+async function loadAdjusts(){
+  try{
+    const d = await getJson('action=getStockAdjusts');
+    if(!d.ok) throw new Error(d.error);
+    adjList = d.list || [];
+    renderAdjusts();
+    if(lastCode && stock && stock.items && !$('viewFind').classList.contains('hidden') && $('adjWrap').classList.contains('hidden')) showItem(lastCode, true);
+  }catch(e){ if(!adjList) $('adjList').textContent = '불러오기 실패: ' + e.message + ' (서버를 새 버전으로 배포했는지 확인)'; }
+}
+setTimeout(loadAdjusts, 2500);
+setInterval(loadAdjusts, 5 * 60 * 1000);
+
 /* ---------- 등록 내역 ---------- */
 async function loadBatches(){
   try{
@@ -935,7 +1098,7 @@ async function loadBatches(){
     const head = data.baseDate ? `마감재고: ${data.baseDate} (${fmt(data.baseCount)}품목)` : '마감재고가 아직 없어요.';
     if(!data.batches.length){ $('batchList').innerHTML = `${esc(head)}<br>이후 등록된 기타이동·입고가 없어요.`; return; }
     $('batchList').innerHTML = `<div style="margin-bottom:6px">${esc(head)}</div><table><tr><th>구분</th><th>내용</th><th>수량</th><th></th></tr>` +
-      data.batches.map(b => `<tr><td><span class="tag ${esc(b.kind)}">${esc(b.kind)}</span></td><td>${esc(b.source || b.docKey)}<br><span class="hint">${esc(b.at)} · ${b.boxes ? fmt(b.boxes) + 'CTN · ' : ''}${fmt(b.lines)}줄</span></td><td><b>${b.total > 0 ? '+' : ''}${fmt(b.total)}</b></td><td><button type="button" class="btn danger" data-key="${esc(b.docKey)}">삭제</button></td></tr>`).join('') + '</table>';
+      data.batches.map(b => `<tr><td><span class="tag ${esc(b.kind)}">${esc(b.kind)}</span></td><td>${esc(b.source || b.docKey)}<br><span class="hint">${esc(b.at)} · ${b.boxes ? fmt(b.boxes) + 'CTN · ' : ''}${fmt(b.lines)}줄</span></td><td><b>${b.total > 0 ? '+' : ''}${fmt(b.total)}</b></td><td>${b.kind === '실사조정' ? '<span class="hint">위 실사 조정<br>내역에서</span>' : `<button type="button" class="btn danger" data-key="${esc(b.docKey)}">삭제</button>`}</td></tr>`).join('') + '</table>';
     $('batchList').querySelectorAll('button[data-key]').forEach(btn => btn.addEventListener('click', async () => {
       if(!confirm(`이 등록을 삭제할까요?\n${btn.dataset.key}`)) return;
       btn.disabled = true;
