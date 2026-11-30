@@ -6817,7 +6817,7 @@ const videoRec = (function(){
     <div style="display:flex; align-items:center; gap:6px; margin-top:4px;"><span id="sortCamMiniTxt" style="color:#e2e8f0; font-size:12.5px; font-weight:800; flex:1;"></span><button id="sortCamMiniSize" style="font-size:12px; border:0; border-radius:6px; padding:2px 8px; cursor:pointer;">크게/작게</button></div>
   </div>
   <div class="s-body">
-    <input type="text" id="sortScan" class="s-scan" placeholder="여기에 찍으세요 — 전표 QR(고르기) · 묶음 QR(피킹 시작/완료) · 상품 바코드(분배)" autocomplete="off">
+    <div id="sortScanWrap" style="position:relative;"><input type="text" id="sortScan" class="s-scan" placeholder="여기에 찍으세요 — 전표 QR(고르기) · 묶음 QR(피킹 시작/완료) · 상품 바코드(분배)" autocomplete="off"></div>
     <div style="height:12px"></div>
 
     <!-- ① 전표 고르기 -->
@@ -8998,6 +8998,94 @@ const videoRec = (function(){
       renderRun(); scheduleSave(true); setTimeout(() => scan.focus(), 50);
     }
   }
+
+  /* ---------- 11/30: 수기 입력 자동완성 (검수 화면과 같은 방식) ----------
+     바코드가 안 읽혀서 손으로 칠 때, 이 묶음 품목 중 맞는 걸 아래 목록으로 보여준다.
+     - 사람이 치다가 잠깐 멈췄을 때만(0.18초) 뜸 → 스캐너는 순식간에 넣고 엔터까지 쳐서 안 뜸
+     - ↑↓로 고르고 Enter, 또는 클릭해야 들어감. 그냥 Enter는 예전처럼 친 글자 그대로 처리
+     - 전표별 검수 중이면 그 칸(전표) 품목만 보여줌 */
+  (function(){
+    const box = document.createElement('div'); box.className = 'ac-box'; box.id = 'sortAcBox';
+    (scan.parentElement || app).appendChild(box);
+    let list = [], sel = -1, timer = null, open = false;
+    const esc = t => String(t == null ? '' : t).replace(/[&<>"]/g, ch => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' }[ch]));
+    function tokensOf(v){
+      return v.trim().toUpperCase().split(/\s+/).filter(Boolean).map(t => {
+        let alt = ''; try{ if(containsHangul(t)) alt = hangulToEnglish(t).toUpperCase(); }catch(e){}
+        return { t, alt };
+      });
+    }
+    function underline(text, toks){
+      let out = esc(text);
+      toks.forEach(k => { [k.t, k.alt].filter(Boolean).forEach(w => { const i = out.toUpperCase().indexOf(esc(w)); if(i !== -1) out = out.slice(0, i) + '<u>' + out.slice(i, i + esc(w).length) + '</u>' + out.slice(i + esc(w).length); }); });
+      return out;
+    }
+    // 이 묶음 품목 (품번별로 합침): 남은 수량 = 아직 기록 안 끝난 칸들의 (필요 − 찍은 수)
+    function batchItems(){
+      if(!active || !st || !active.slots) return [];
+      const m = {};
+      active.slots.forEach(s => {
+        if(lockSlot && s.slot !== lockSlot) return;
+        (s.items || []).forEach(it => {
+          const c = String(it.code || '').toUpperCase(); if(!c) return;
+          const x = m[c] = m[c] || { code: c, name: it.name || '', spec: it.spec || '', need: 0, have: 0, slots: [] };
+          if(!x.name && it.name){ x.name = it.name; x.spec = it.spec || ''; }
+        });
+      });
+      Object.keys(m).forEach(c => {
+        active.slots.forEach(s => {
+          if(lockSlot && s.slot !== lockSlot) return;
+          const nd = (st.need[s.slot] || {})[c] || 0; if(!nd) return;
+          const hv = st.recorded[s.slot] ? nd : Math.min(nd, (st.counts[s.slot] || {})[c] || 0);
+          m[c].need += nd; m[c].have += hv;
+          if(hv < nd) m[c].slots.push(s.slot);
+        });
+      });
+      return Object.values(m).filter(x => x.need > 0);
+    }
+    function close(){ open = false; sel = -1; list = []; box.style.display = 'none'; box.innerHTML = ''; }
+    function render(v, toks){
+      const where = lockSlot ? `${lockSlot}번 전표` : '이 묶음';
+      if(!list.length){ box.innerHTML = `<div class="ac-head">${where} 품목 중 <b>"${esc(v)}"</b> 와 맞는 품목이 없어요</div>`; }
+      else box.innerHTML = `<div class="ac-head">${where} 품목 중 <b>"${esc(v)}"</b> 와 맞는 ${list.length}개 · ↑↓ 로 고르고 Enter, 또는 클릭 · Esc 닫기</div>` +
+        list.map((it, i) => {
+          const left = it.need - it.have, done = left <= 0;
+          const sl = !done && it.slots.length ? ` <span style="color:#2563EB;font-weight:800">· ${it.slots.slice(0, 6).join('·')}번 칸</span>` : '';
+          return `<div class="ac-row${done ? ' done' : ''}${i === sel ? ' sel' : ''}" data-i="${i}"><span class="c">${underline(it.code, toks)}</span><span class="n"><b>${esc(it.name)}</b> · ${underline(it.spec || '', toks)}${sl}</span><span class="q">${done ? `완료 ${it.have}/${it.need}` : `남은 ${left}개`}</span></div>`;
+        }).join('');
+      box.style.display = 'block'; open = true;
+    }
+    function refresh(){
+      const v = scan.value;
+      if(view !== 'run' || !active || active.status !== '분배중' || !v || v.trim().length < 2 || v.indexOf('/') !== -1 || v.indexOf('\t') !== -1 || /^(WK|SB\||HB\||SLOT)/i.test(v.trim())){ close(); return; }
+      const toks = tokensOf(v);
+      list = batchItems().filter(it => { const hay = `${it.code} ${it.name || ''} ${it.spec || ''}`.toUpperCase(); return toks.every(k => hay.indexOf(k.t) !== -1 || (k.alt && hay.indexOf(k.alt) !== -1)); })
+        .sort((a, b) => ((a.need - a.have) <= 0) - ((b.need - b.have) <= 0) || a.code.localeCompare(b.code))
+        .slice(0, 8);
+      if(sel >= list.length) sel = list.length - 1;
+      render(v, toks);
+    }
+    function pick(i){
+      const it = list[i]; if(!it) return;
+      close();
+      scan.value = it.code;
+      scan.dispatchEvent(new KeyboardEvent('keydown', { key:'Enter', bubbles:true })); // 스캐너로 찍은 것과 똑같이 처리
+      try{ scan.focus(); }catch(e){}
+    }
+    scan.addEventListener('input', () => { clearTimeout(timer); sel = -1; if(!scan.value){ close(); return; } timer = setTimeout(refresh, 180); });
+    scan.addEventListener('keydown', e => {
+      if(!open) return;
+      if(e.key === 'ArrowDown'){ e.preventDefault(); e.stopImmediatePropagation(); if(list.length){ sel = (sel + 1) % list.length; refresh(); } }
+      else if(e.key === 'ArrowUp'){ e.preventDefault(); e.stopImmediatePropagation(); if(list.length){ sel = sel <= 0 ? list.length - 1 : sel - 1; refresh(); } }
+      else if(e.key === 'Escape'){ e.preventDefault(); e.stopImmediatePropagation(); close(); }
+      else if(e.key === 'Enter'){
+        if(sel >= 0 && list[sel]){ e.preventDefault(); e.stopImmediatePropagation(); pick(sel); }
+        else { clearTimeout(timer); close(); } // 고른 게 없으면 예전처럼 친 그대로 처리
+      }
+    }, true);
+    box.addEventListener('mousedown', e => { const row = e.target.closest('.ac-row'); if(!row) return; e.preventDefault(); pick(Number(row.dataset.i)); });
+    scan.addEventListener('blur', () => setTimeout(() => { if(document.activeElement !== scan) close(); }, 200));
+  })();
 
   /* ---------- 스캔 입력 ---------- */
   let hbIgnoreUntil = 0;
