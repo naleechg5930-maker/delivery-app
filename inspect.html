@@ -7862,6 +7862,12 @@ const videoRec = (function(){
     const md = d => { const m = String(d).match(/(\d{1,2})[-\/.](\d{1,2})$/); return m ? Number(m[1]) + '/' + Number(m[2]) : d; };
     return list.slice(0, 1).map(x => `<div class="mv"><b>${x.d === today ? '금일' : escapeHtml(md(x.d))}</b> ${x.kind} <span class="q">${x.q > 0 ? '+' : '−'}${Math.abs(x.q)}개</span>${x.from || x.to ? ` <span class="rt">${escapeHtml(x.from)}→${escapeHtml(x.to)}</span>` : ''}</div>`).join(''); // 11/24: 가장 최근 1건만
   }
+  // 12/02: 피킹지 위 칸 목록에 배송구역 (분배 화면과 같이 맨 앞 영문만: A3 → A)
+  function sheetZoneOf(company){
+    let z = ''; try{ z = guessZoneForCompany(company) || ''; }catch(e){}
+    const m = String(z).trim().match(/^[A-Za-zＡ-Ｚａ-ｚ]+/);
+    return m ? m[0].toUpperCase() : String(z).trim();
+  }
   async function printPickSheet(b, title){
     title = title || '묶음 피킹지';
     const [, stk, tsh] = await Promise.all([ensureLocOrder(), getSheetStock(), getTodayShort()]);
@@ -7903,7 +7909,7 @@ const videoRec = (function(){
       .f{ margin-top:5px; font-size:11.5px; color:#334155; }
     </style></head><body>
       <div class="h"><div><div class="t">${title} ${b.id}</div><div class="m">${created} · 피킹: ${escapeHtml(b.worker)} · ${b.slots.length}전표 · ${total}개 · ${title === '묶음 피킹지' ? '피킹 나갈 때 오른쪽 QR을 분배 화면에서 찍기' : '빠진 것만 — 가져와서 그대로 찍으면 돼요 (묶음 QR은 다시 안 찍어도 돼요)'}</div><div class="stk">${stockInfo}</div></div>${qr ? `<img class="qr" src="${qr}">` : ''}</div>
-      <div class="slots">${b.slots.map(s => `<span><b>${s.slot}</b>${escapeHtml(s.company)} (${escapeHtml(s.key)}) · ${slotCut[s.slot] ? `${s.qty - slotCut[s.slot]}개 <span style="color:#C2410C">(완전분배 −${slotCut[s.slot]})</span>` : s.qty + '개'}</span>`).join('')}</div>
+      <div class="slots">${b.slots.map(s => `<span><b>${s.slot}</b>${escapeHtml(s.company)}${(z => z ? ` <em style="font-style:normal;display:inline-block;background:#111;color:#fff;border-radius:5px;padding:0 6px;font-weight:900;margin:0 2px;-webkit-print-color-adjust:exact;print-color-adjust:exact">${escapeHtml(z)}</em>` : '')(sheetZoneOf(s.company))} (${escapeHtml(s.key)}) · ${slotCut[s.slot] ? `${s.qty - slotCut[s.slot]}개 <span style="color:#C2410C">(완전분배 −${slotCut[s.slot]})</span>` : s.qty + '개'}</span>`).join('')}</div>
       <table><thead><tr><th style="width:8%">위치</th><th>품목 / 규격</th><th class="n" style="width:6%;text-align:center">합계</th><th style="width:11%">칸별</th><th style="width:26%">금일 이동 · 최근 입고</th><th class="s" style="width:8%">현재고</th></tr></thead><tbody>
       ${rows.map(r => `<tr${r.short ? ' class="low"' : ''}><td>${escapeHtml(r.zone || '—')}</td><td>${escapeHtml(r.name)} ${escapeHtml(r.spec)}${r.seq === 9999 ? ' <span style="color:#94a3b8">(진열순서 없음)</span>' : ''}${r.rp ? ` <b style="color:#B45309">🧵 수선품 ${r.rp}개 먼저</b>` : ''}${r.cut && r.cut.length ? `<br><b style="color:#C2410C">⚠ ${r.cut.map(x => `${x.slot}번 ${escapeHtml(x.company)} ${x.n}개`).join(', ')} 완전분배 제외 — 피킹하지 마세요</b>` : ''}</td><td class="n">${r.total}</td><td class="per">${r.per.join(' ')}</td><td class="ib">${recentMovesHtml(r.mv, stk && stk.today)}${r.mv && r.mv.length && r.inb && !r.inb.length ? '' : recentInboundHtml(r.inb)}</td><td class="s${r.short ? ' low' : ''}">${r.cur == null ? '—' : r.cur}${r.short ? `<span class="w">⚠ 부족 ${r.short}</span>` : ''}${r.ms ? `<span class="ms" title="${escapeHtml(r.ms.last.company + ' ' + r.ms.last.time)}">⚠ 오늘 미스캔 −${r.ms.short}${r.ms.n > 1 ? ` (${r.ms.n}건)` : ''}</span>` : ''}</td></tr>`).join('')}
       </tbody></table>
