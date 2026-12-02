@@ -60,6 +60,27 @@
   table{width:100%;border-collapse:collapse;font-size:13px}
   td,th{border-bottom:1px solid var(--line);padding:6px 4px;text-align:left}
   .tag.실사조정{background:#C2410C}
+  /* 12/02: 박스사용 */
+  #buWrap{position:fixed;inset:0;z-index:70;background:var(--bg);display:flex;flex-direction:column;overflow:auto}
+  #buWrap.hidden{display:none}
+  #buHead{background:#B45309;color:#fff;padding:12px 14px;display:flex;align-items:center;gap:10px;position:sticky;top:0;z-index:2}
+  #buHead b{flex:1;font-size:17px}
+  #buHead button{background:rgba(255,255,255,.18);color:#fff;border:none;border-radius:9px;padding:7px 12px;font-weight:800;font-family:inherit;font-size:14px}
+  .bu-stat{display:flex;gap:6px;padding:10px 12px 0}
+  .bu-stat div{flex:1;text-align:center;border-radius:10px;padding:5px 2px;font-weight:800;font-size:12.5px;cursor:pointer}
+  .bu-stat b{display:block;font-size:20px}
+  #buCam{position:relative;margin:10px 12px 0;border-radius:14px;overflow:hidden;background:#000;min-height:200px}
+  #buCam video{width:100%;display:block}
+  #buCam canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+  #buCam .camtip{position:absolute;left:8px;right:8px;top:8px;background:rgba(0,0,0,.55);color:#fff;border-radius:9px;padding:6px 8px;font-size:12.5px;font-weight:700;text-align:center;pointer-events:none}
+  #buShot{display:block;margin:12px auto 0;width:78px;height:78px;border-radius:50%;background:#fff;border:6px solid #B45309;font-size:28px;cursor:pointer}
+  #buShot:disabled{opacity:.4}
+  .bu-card{margin:10px 12px;background:#fff;border-radius:14px;padding:12px;border:1px solid var(--line)}
+  .bu-row{display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-bottom:1px solid var(--line)}
+  .bu-row:last-child{border-bottom:none}
+  .bu-row img{width:56px;height:56px;object-fit:cover;border-radius:8px;flex:none;background:#eee}
+  .bu-tag{display:inline-block;border-radius:6px;padding:1px 7px;font-size:12px;font-weight:900;margin-left:4px}
+  .bu-ok{background:#DCFCE7;color:#166534}.bu-bad{background:#FEE2E2;color:#991B1B}.bu-wait{background:#E0E7FF;color:#3730A3}.bu-off{background:#F1F5F9;color:#64748B}
   .big.adj{cursor:pointer;outline:3px solid transparent;transition:outline-color .15s}
   .big.adj:active{outline-color:#F59E0B}
   .big .edit{display:block;font-size:12.5px;font-weight:800;color:#FDE68A;text-align:right;margin-top:-4px}
@@ -122,6 +143,22 @@
   <div id="adjErr"></div>
   <div style="display:flex;gap:8px;margin-top:14px"><button type="button" class="btn ghost" id="adjCancel" style="flex:1">취소</button><button type="button" class="btn primary" id="adjSave" style="flex:2">저장 → 모두에게 반영</button></div>
 </div></div>
+<div id="buWrap" class="hidden">
+  <div id="buHead"><b>📦 박스사용</b><span id="buWho" style="font-size:12.5px;opacity:.9"></span><button type="button" id="buClose">닫기</button></div>
+  <div class="bu-stat">
+    <div id="buStWait" style="background:#E0E7FF;color:#3730A3"><b>0</b>처리 중</div>
+    <div id="buStOk" style="background:#DCFCE7;color:#166534"><b>0</b>완료</div>
+    <div id="buStBad" style="background:#FEE2E2;color:#991B1B"><b>0</b>⚠ 확인 필요</div>
+  </div>
+  <div id="buCamArea">
+    <div id="buCam"><div class="camtip" id="buTip">라벨 전체가 화면에 들어오게 · 품목 QR(초록) + 번호 QR(주황)이 보이면 찍기</div></div>
+    <button type="button" id="buShot" aria-label="찍기">📷</button>
+  </div>
+  <div id="buResult"></div>
+  <div class="bu-card" id="buNameCard" style="display:none"><b>이름</b><div class="hint" style="margin:2px 0 6px">누가 박스를 썼는지 남겨요 (처음 한 번만)</div><input type="text" id="buName" placeholder="이름" autocomplete="off"></div>
+  <div class="bu-card"><div style="display:flex;justify-content:space-between;align-items:center"><b id="buListTitle">오늘 박스사용</b><button type="button" class="btn ghost" id="buFilter" style="padding:5px 10px;font-size:13px">⚠ 확인 필요만</button></div><div id="buList" class="hint" style="margin-top:6px">아직 없어요</div></div>
+  <div class="hint" style="margin:0 14px 24px">찍은 건 이 휴대폰에 먼저 저장돼요. 인터넷이 끊기거나 화면을 닫아도, 다시 열면 이어서 저장돼요. 재고 수량에는 아직 영향이 없어요.</div>
+</div>
 <div id="sheetWrap" class="hidden">
   <div class="sheetDim" id="sheetDim"></div>
   <div class="sheet"><div class="grab"></div><div id="sheetBody"></div><button type="button" class="btn ghost" id="sheetClose" style="width:100%;margin-top:12px">닫기</button></div>
@@ -143,6 +180,7 @@
       <input type="file" id="photoInput" accept="image/*" capture="environment" style="display:none">
       <button type="button" class="btn ghost" id="refreshBtn" aria-label="새로고침" style="padding:12px 12px">⟳</button>
     </div>
+    <button type="button" class="btn" id="buOpen" style="width:100%;margin-top:8px;background:#B45309;color:#fff;border:none;padding:13px;font-size:16px;font-weight:900">📦 박스사용 (마대 라벨 찍기)</button>
     <div id="findStatus"></div>
   </div>
   <div id="resultArea"></div>
@@ -1201,6 +1239,274 @@ async function loadAdjusts(){
 }
 setTimeout(loadAdjusts, 2500);
 setInterval(loadAdjusts, 5 * 60 * 1000);
+
+/* ---------- 12/02: 박스사용 — 마대 라벨을 찍으면 (번호 QR + 품목 QR + 라벨 글자) 박스를 "사용"으로 기록 ----------
+   찍기 → QR은 바로 읽고 [확인] → 다음 마대. 글자 읽기(공장·C/T No.·출하일)·서버 저장은 뒤에서 차례로 (휴대폰에 먼저 저장 → 끊겨도 이어서) */
+const BU_STORE = 'buq';
+let buDbP = null;
+function buDb(){
+  if(!buDbP) buDbP = new Promise((res, rej) => { const q = indexedDB.open('boxUse', 1); q.onupgradeneeded = () => q.result.createObjectStore(BU_STORE, { keyPath: 'id' }); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
+  return buDbP;
+}
+async function buAll(){ try{ const db = await buDb(); return await new Promise(res => { const q = db.transaction(BU_STORE).objectStore(BU_STORE).getAll(); q.onsuccess = () => res(q.result || []); q.onerror = () => res([]); }); }catch(e){ return []; } }
+async function buPut(j){ try{ const db = await buDb(); await new Promise(res => { const t = db.transaction(BU_STORE, 'readwrite'); t.objectStore(BU_STORE).put(j); t.oncomplete = res; t.onerror = res; }); }catch(e){} }
+async function buDel(id){ try{ const db = await buDb(); db.transaction(BU_STORE, 'readwrite').objectStore(BU_STORE).delete(id); }catch(e){} }
+
+// QR 내용 나누기: 숫자만 → 박스번호 · 품목코드(영숫자 11자리)+수량 줄들 → 품목
+function buParseCodes(codes){
+  const nums = [], items = [];
+  (codes || []).forEach(c => {
+    const v = String(c.rawValue || '').trim(); if(!v) return;
+    if(/^\d{1,5}$/.test(v)){ nums.push(c); return; }
+    const lines = v.split(/[\r\n]+|\s{2,}|,|;/).map(x => x.replace(/\s/g, '').toUpperCase()).filter(Boolean);
+    const its = [];
+    lines.forEach(l => { const m = l.match(/^([A-Z0-9]{11})[X×*:]?(\d{1,4})$/); if(m) its.push({ code: m[1], qty: Number(m[2]) }); });
+    if(its.length) items.push({ c, its, key: its.map(x => x.code + ':' + x.qty).join(',') });
+  });
+  const side = c => { const p = c.cornerPoints || []; return p.length >= 2 ? Math.hypot(p[1].x - p[0].x, p[1].y - p[0].y) : 0; };
+  const center = c => { const p = c.cornerPoints || []; return p.length ? [p.reduce((a, q) => a + q.x, 0) / p.length, p.reduce((a, q) => a + q.y, 0) / p.length] : [0, 0]; };
+  let main = null; items.forEach(x => { if(!main || side(x.c) > side(main.c)) main = x; }); // 가장 큰 품목 QR (라벨 오른쪽 위)
+  let num = null;
+  if(main && nums.length){ const mc = center(main.c); let bd = 1e18; nums.forEach(n => { const nc = center(n); const d = Math.hypot(nc[0] - mc[0], nc[1] - mc[1]); if(d < bd){ bd = d; num = n; } }); }
+  else if(nums.length) num = nums[0];
+  return { main, items: main ? main.its : [], boxNo: num ? String(num.rawValue).trim() : '', all: codes };
+}
+// 라벨 글자 칸(Factory·C/T No.·Shipment date) 잘라내기: 큰 품목 QR 기준으로 왼쪽 칸 (라벨이 기울어도 QR 방향으로 바로 세움)
+function buCropFields(src, qr){
+  const p = qr.cornerPoints; if(!p || p.length < 4) return null;
+  const ux = p[1].x - p[0].x, uy = p[1].y - p[0].y, s = Math.hypot(ux, uy); if(s < 20) return null;
+  const vx = p[3].x - p[0].x, vy = p[3].y - p[0].y, sv = Math.hypot(vx, vy) || s;
+  const th = Math.atan2(uy, ux);
+  const ox = p[0].x + (-2.6) * ux + (-0.15) * vx * (s / sv), oy = p[0].y + (-2.6) * uy + (-0.15) * vy * (s / sv);
+  const k = Math.max(1, Math.min(3, 900 / (2.3 * s)));
+  const cv = document.createElement('canvas'); cv.width = Math.round(2.3 * s * k); cv.height = Math.round(0.9 * s * k);
+  const cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height);
+  cx.scale(k, k); cx.rotate(-th); cx.translate(-ox, -oy);
+  cx.drawImage(src, 0, 0);
+  // 흑백 + 대비 늘리기 (글자 인식이 잘 되게)
+  cx.setTransform(1, 0, 0, 1, 0, 0);
+  try{
+    const d = cx.getImageData(0, 0, cv.width, cv.height), a = d.data; let lo = 255, hi = 0;
+    for(let i = 0; i < a.length; i += 4){ const g = (a[i] * 0.3 + a[i + 1] * 0.59 + a[i + 2] * 0.11) | 0; a[i] = g; if(g < lo) lo = g; if(g > hi) hi = g; }
+    const rg = Math.max(30, hi - lo);
+    for(let i = 0; i < a.length; i += 4){ const g = Math.max(0, Math.min(255, ((a[i] - lo) * 255 / rg - 30) * 1.25)); a[i] = a[i + 1] = a[i + 2] = g; }
+    cx.putImageData(d, 0, 0);
+  }catch(e){}
+  return cv;
+}
+function buThumb(src, w, h){ const k = 160 / Math.max(w, h); const cv = document.createElement('canvas'); cv.width = Math.round(w * k); cv.height = Math.round(h * k); cv.getContext('2d').drawImage(src, 0, 0, cv.width, cv.height); return cv.toDataURL('image/jpeg', 0.7); }
+
+// 글자 읽기 (tesseract.js) — 처음 쓸 때만 받아옴
+let buOcrP = null;
+function buOcr(){
+  if(buOcrP) return buOcrP;
+  buOcrP = new Promise((res, rej) => {
+    const go = async () => { try{ const w = await Tesseract.createWorker('eng', 1, { workerPath: 'https://cdn.jsdelivr.net/npm/tesseract.js@6.0.1/dist/worker.min.js', corePath: 'https://cdn.jsdelivr.net/npm/tesseract.js-core@6.0.0', langPath: 'https://cdn.jsdelivr.net/npm/@tesseract.js-data/eng@1.0.0/4.0.0_best_int' }); await w.setParameters({ tessedit_pageseg_mode: '6' }); res(w); }catch(e){ buOcrP = null; rej(e); } };
+    if(window.Tesseract) return go();
+    const sc = document.createElement('script'); sc.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@6.0.1/dist/tesseract.min.js';
+    sc.onload = go; sc.onerror = () => { buOcrP = null; rej(new Error('글자 인식기를 못 받았어요')); };
+    document.head.appendChild(sc);
+  });
+  return buOcrP;
+}
+function buParseText(t){
+  const out = { factory: '', ct: '', date: '', raw: String(t || '') };
+  String(t || '').split(/\n/).forEach(l => {
+    const L = l.replace(/[|]/g, ' ').trim();
+    let m;
+    if(!out.factory && (m = L.match(/fact\w*\s*[:.]?\s*([A-Z]{1,4})\b/i))) out.factory = m[1].toUpperCase();
+    if(!out.ct && (m = L.match(/C\s*[\/\\|Il1]?\s*T\s*\.?\s*N[o0]\.?\s*[:.]?\s*(\d{1,5})/i))) out.ct = m[1];
+    if(!out.date && (m = L.match(/(20\d{2})\s*[.\-\/,]\s*(\d{1,2})\s*[.\-\/,]\s*(\d{1,2})/))) out.date = `${m[1]}.${m[2].padStart(2, '0')}.${m[3].padStart(2, '0')}`;
+  });
+  return out;
+}
+
+let buStream = null, buTrack = null, buVideo = null, buTimer = null, buLast = null, buPending = null, buFilterBad = false, buWake = null, buRunning = false;
+async function buOpenPanel(){
+  if(scanning) await stopCamera();
+  $('buWrap').classList.remove('hidden');
+  $('buName').value = adjWho(); $('buNameCard').style.display = adjWho() ? 'none' : ''; $('buWho').textContent = adjWho();
+  $('buResult').innerHTML = ''; buPending = null; $('buCamArea').style.display = '';
+  try{ if(navigator.wakeLock) buWake = await navigator.wakeLock.request('screen'); }catch(e){}
+  buRender(); buStartCam(); buPump(); buLoadServer();
+}
+async function buClosePanel(){
+  clearInterval(buTimer); buTimer = null;
+  try{ if(buStream) buStream.getTracks().forEach(t => t.stop()); }catch(e){}
+  buStream = null; buTrack = null; buVideo = null; $('buCam').querySelectorAll('video,canvas').forEach(x => x.remove());
+  try{ if(buWake) await buWake.release(); }catch(e){} buWake = null;
+  $('buWrap').classList.add('hidden');
+}
+async function buStartCam(){
+  const eng = await getEngines();
+  const cam = $('buCam');
+  if(!eng.length){ $('buTip').textContent = 'QR 인식기를 못 불러왔어요 (인터넷 연결 확인 후 다시 열어주세요)'; return; }
+  buVideo = document.createElement('video'); buVideo.setAttribute('playsinline', ''); buVideo.muted = true; buVideo.autoplay = true;
+  const ov = document.createElement('canvas');
+  cam.insertBefore(buVideo, cam.firstChild); cam.appendChild(ov);
+  try{
+    try{ buStream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } } }); }
+    catch(e){ buStream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } }); }
+    buTrack = buStream.getVideoTracks()[0];
+    try{ await buTrack.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }); }catch(e){}
+    buVideo.srcObject = buStream; await buVideo.play().catch(() => {});
+  }catch(err){ $('buTip').textContent = '카메라를 켜지 못했어요: ' + err.message; return; }
+  // 미리보기: 품목 QR(초록) · 번호 QR(주황) 표시
+  let busy = false;
+  const cv = document.createElement('canvas'), cx = cv.getContext('2d');
+  buTimer = setInterval(async () => {
+    if(busy || !buVideo || !buVideo.videoWidth || buPending) return;
+    busy = true;
+    try{
+      const W = buVideo.videoWidth, H = buVideo.videoHeight, k = Math.min(1, 1600 / W);
+      cv.width = Math.round(W * k); cv.height = Math.round(H * k); cx.drawImage(buVideo, 0, 0, cv.width, cv.height);
+      const codes = await eng[0].det.detect(cv);
+      buLast = buParseCodes(codes);
+      ov.width = cv.width; ov.height = cv.height;
+      const g = ov.getContext('2d'); g.clearRect(0, 0, ov.width, ov.height); g.lineWidth = Math.max(3, ov.width / 200);
+      (codes || []).forEach(c => { const p = c.cornerPoints || []; if(p.length < 4) return; g.strokeStyle = /^\d{1,5}$/.test(String(c.rawValue).trim()) ? '#F59E0B' : '#22C55E'; g.beginPath(); p.forEach((q, i) => i ? g.lineTo(q.x, q.y) : g.moveTo(q.x, q.y)); g.closePath(); g.stroke(); });
+      $('buTip').textContent = buLast.items.length ? (buLast.boxNo ? `✔ ${buLast.boxNo}번 · ${buLast.items.map(x => x.code + ' ' + x.qty).join(' / ')} → 찍으세요` : '품목 QR ✔ · 번호 QR(오른쪽 아래)도 화면에 들어오게') : '라벨 전체가 화면에 들어오게 · 품목 QR(초록) + 번호 QR(주황)이 보이면 찍기';
+    }catch(e){}
+    finally{ busy = false; }
+  }, 300);
+}
+async function buShoot(){
+  if(!buVideo || !buVideo.videoWidth) return;
+  const btn = $('buShot'); btn.disabled = true;
+  try{
+    const W = buVideo.videoWidth, H = buVideo.videoHeight;
+    const full = document.createElement('canvas'); full.width = W; full.height = H; full.getContext('2d').drawImage(buVideo, 0, 0);
+    const eng = await getEngines();
+    let codes = [];
+    for(const e of eng){ try{ codes = await e.det.detect(full); }catch(err){} if(buParseCodes(codes).items.length) break; }
+    let r = buParseCodes(codes), srcForCrop = full;
+    if(!r.items.length){ // 큰 사진에서 못 찾으면 줄인 사진에서 한 번 더
+      const sm = document.createElement('canvas'), k = Math.min(1, 1600 / W); sm.width = Math.round(W * k); sm.height = Math.round(H * k); sm.getContext('2d').drawImage(full, 0, 0, sm.width, sm.height);
+      for(const e of eng){ try{ codes = await e.det.detect(sm); }catch(err){} if(buParseCodes(codes).items.length) break; }
+      r = buParseCodes(codes); srcForCrop = sm;
+    }
+    if(!r.items.length){ $('buTip').textContent = '⚠ 품목 QR을 못 찾았어요. 라벨이 화면에 다 들어오게 다시 찍어주세요'; if(navigator.vibrate) navigator.vibrate([80, 60, 80]); return; }
+    let fields = null; try{ fields = r.main && r.main.c && buCropFields(srcForCrop, r.main.c); }catch(e){}
+    const job = { id: 'C' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), at: Date.now(), boxNo: r.boxNo, items: r.items,
+      thumb: buThumb(full, W, H), fields: fields ? fields.toDataURL('image/jpeg', 0.85) : '', state: 'new', ocr: null, res: null, who: adjWho() };
+    if(navigator.vibrate) navigator.vibrate(60);
+    buPending = job;
+    $('buCamArea').style.display = 'none';
+    $('buResult').innerHTML = `<div class="bu-card" style="border:3px solid #22C55E"><div style="display:flex;gap:12px"><img src="${job.thumb}" style="width:92px;height:92px;object-fit:cover;border-radius:10px">
+      <div><div class="hint">QR로 바로 읽음</div><div style="font-size:22px;font-weight:900;color:var(--navy)">${job.boxNo ? '박스 ' + esc(job.boxNo) + '번' : '<span style="color:var(--err)">번호 QR 못 읽음</span>'}</div>${job.items.length > 1 ? `<span class="bu-tag" style="background:#FEF3C7;color:#92400E;margin:0">합본 ${job.items.length}품목 · ${job.items.reduce((a, x) => a + x.qty, 0)}장</span>` : ''}</div></div>
+      <div style="margin-top:10px;font-weight:800;line-height:1.8">${job.items.map(x => `${esc(x.code)} · ${x.qty}장`).join('<br>')}</div>
+      <div class="hint" style="margin-top:4px">⏳ 공장 · C/T No. · 출하일 글자 확인과 저장은 뒤에서 진행돼요</div>
+      <button type="button" class="btn primary" id="buOk" style="width:100%;margin-top:10px;padding:14px;font-size:17px">✔ 확인 → 다음 마대 찍기</button>
+      <button type="button" class="btn ghost" id="buRetake" style="width:100%;margin-top:8px">다시 찍기</button></div>`;
+    $('buOk').onclick = async () => {
+      if(!adjWho()){ const n = $('buName').value.trim(); if(!n){ $('buNameCard').style.display = ''; $('buName').focus(); $('buName').style.borderColor = 'var(--err)'; return; } try{ localStorage.setItem('stockWho', n); }catch(e){} $('buWho').textContent = n; $('buNameCard').style.display = 'none'; }
+      job.who = adjWho(); await buPut(job); buPending = null; $('buResult').innerHTML = ''; $('buCamArea').style.display = ''; buRender(); buPump();
+    };
+    $('buRetake').onclick = () => { buPending = null; $('buResult').innerHTML = ''; $('buCamArea').style.display = ''; };
+  }finally{ btn.disabled = false; }
+}
+// 뒤에서 차례로: 글자 읽기 → 서버 저장
+async function buPump(){
+  if(buRunning) return; buRunning = true;
+  try{
+    for(;;){
+      const jobs = (await buAll()).filter(j => j.state !== 'done').sort((a, b) => a.at - b.at);
+      if(!jobs.length) break;
+      let progressed = false;
+      for(const j of jobs){
+        if(!j.ocr && j.fields){
+          try{
+            const w = await buOcr();
+            await w.setParameters({ tessedit_pageseg_mode: '6', tessedit_char_whitelist: '' });
+            const r = await w.recognize(j.fields); j.ocr = buParseText(r.data.text);
+            // 공장은 영문 대문자 2~4자라 따로 한 번 더 (값 칸만, 대문자만)
+            try{
+              const im = new Image(); im.src = j.fields; await im.decode();
+              // 값 칸만 잘라 2.5배 키우고 흑백 두 색으로
+              const sx = im.width * 0.5, sy = im.height * 0.1, sw = im.width * 0.45, sh = im.height * 0.32, K = 2.5;
+              const fc = document.createElement('canvas'); fc.width = Math.round(sw * K); fc.height = Math.round(sh * K);
+              const fx = fc.getContext('2d'); fx.imageSmoothingQuality = 'high'; fx.drawImage(im, sx, sy, sw, sh, 0, 0, fc.width, fc.height);
+              const fd = fx.getImageData(0, 0, fc.width, fc.height), fa = fd.data; let sum = 0;
+              for(let i = 0; i < fa.length; i += 4) sum += fa[i];
+              const thr = (sum / (fa.length / 4)) * 0.6;
+              for(let i = 0; i < fa.length; i += 4){ const v = fa[i] < thr ? 0 : 255; fa[i] = fa[i + 1] = fa[i + 2] = v; }
+              fx.putImageData(fd, 0, 0);
+              await w.setParameters({ tessedit_pageseg_mode: '7', tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ' });
+              const f = await w.recognize(fc);
+              const ft = String(f.data.text || '').replace(/[^A-Z]/g, '');
+              if(ft.length >= 1 && ft.length <= 4) j.ocr.factory = ft;
+            }catch(e){}
+            await w.setParameters({ tessedit_pageseg_mode: '6', tessedit_char_whitelist: '' });
+          }
+          catch(e){ j.ocr = { factory: '', ct: '', date: '', err: String(e.message || e) }; }
+          await buPut(j); buRender(); progressed = true;
+        } else if(!j.ocr){ j.ocr = { factory: '', ct: '', date: '' }; }
+        try{
+          const res = await postJson({ type: 'boxUse', clientId: j.id, boxNo: j.boxNo, items: j.items, who: j.who, ocrFactory: j.ocr.factory, ocrCt: j.ocr.ct, ocrDate: j.ocr.date });
+          if(!res.ok) throw new Error(res.error || '저장 실패');
+          j.res = res; j.state = 'done'; await buPut(j); progressed = true;
+          if(res.status !== '정상' && navigator.vibrate) navigator.vibrate([120, 80, 120]);
+        }catch(e){ j.err = String(e.message || e); await buPut(j); }
+        buRender();
+      }
+      if(!progressed){ await new Promise(r => setTimeout(r, 8000)); } // 서버가 안 되면 잠깐 쉬었다가 다시
+    }
+  }finally{ buRunning = false; buRender(); }
+}
+let buServer = [];
+async function buLoadServer(){ try{ const d = await getJson('action=getBoxUses&days=1'); if(d.ok){ buServer = d.list || []; buRender(); } }catch(e){} }
+async function buRender(){
+  const local = await buAll();
+  const wait = local.filter(j => j.state !== 'done');
+  const doneLocal = local.filter(j => j.state === 'done');
+  // 서버 내역 + 이 휴대폰 내역 합치기 (같은 사진은 하나로)
+  const rows = [];
+  const seen = {};
+  wait.concat(doneLocal).sort((a, b) => b.at - a.at).forEach(j => { seen[j.id] = true; rows.push({ local: j }); });
+  buServer.forEach(r => { if(r.clientId && seen[r.clientId]) return; rows.push({ srv: r }); });
+  const isBad = x => x.srv ? (x.srv.status !== '정상' && !x.srv.undone) : (x.local.state === 'done' && x.local.res && x.local.res.status !== '정상');
+  const isOk = x => x.srv ? (x.srv.status === '정상' && !x.srv.undone) : (x.local.state === 'done' && x.local.res && x.local.res.status === '정상');
+  $('buStWait').querySelector('b').textContent = wait.length;
+  $('buStOk').querySelector('b').textContent = rows.filter(isOk).length;
+  $('buStBad').querySelector('b').textContent = rows.filter(isBad).length;
+  const show = buFilterBad ? rows.filter(isBad) : rows;
+  $('buListTitle').textContent = buFilterBad ? '⚠ 확인 필요' : '오늘 박스사용';
+  $('buFilter').textContent = buFilterBad ? '전체 보기' : '⚠ 확인 필요만';
+  if(!show.length){ $('buList').textContent = buFilterBad ? '확인 필요한 박스가 없어요' : '아직 없어요'; return; }
+  $('buList').innerHTML = show.slice(0, 60).map(x => {
+    if(x.local){
+      const j = x.local, r = j.res;
+      const tag = j.state !== 'done' ? `<span class="bu-tag bu-wait">${j.ocr ? '⏳ 저장 중' : '⏳ 글자 확인 중'}</span>` : r.status === '정상' ? '<span class="bu-tag bu-ok">✔ 완료</span>' : '<span class="bu-tag bu-bad">⚠ 확인 필요</span>';
+      const o = j.ocr || {};
+      const info = r ? `${r.factory ? esc(r.factory) + ' · ' : ''}${r.inDate ? '입고 ' + esc(md(r.inDate)) + ' · ' : ''}${o.date ? '출하 ' + esc(o.date) : ''}` : (j.err ? '⚠ ' + esc(j.err) + ' — 자동으로 다시 보내요' : '');
+      return `<div class="bu-row"><img src="${j.thumb}" alt=""><div style="flex:1;min-width:0"><b style="color:var(--text)">${r && r.factory ? esc(r.factory) + ' ' : ''}${esc(j.boxNo || '?')}번</b>${tag}
+        <div>${j.items.map(t => esc(t.code) + ' ' + t.qty).join(' / ')}</div><div>${info}${o.ct ? ` · C/T ${esc(o.ct)}${j.boxNo && o.ct === j.boxNo ? ' = QR' : ''}` : ''}</div>
+        ${r && r.issues && r.issues.length ? `<div style="color:var(--err);font-weight:800">${r.issues.map(esc).join('<br>')}</div>` : ''}
+        ${r && r.id ? `<a href="#" data-buundo="${esc(r.id)}" style="font-size:12px;color:var(--sub)">잘못 찍음 (취소)</a>` : ''}</div></div>`;
+    }
+    const r = x.srv;
+    return `<div class="bu-row"${r.undone ? ' style="opacity:.5"' : ''}><div style="flex:1;min-width:0"><b style="color:var(--text)">${esc(r.factory)} ${esc(r.boxNo)}번</b>${r.undone ? '<span class="bu-tag bu-off">취소됨</span>' : r.status === '정상' ? '<span class="bu-tag bu-ok">✔ 완료</span>' : '<span class="bu-tag bu-bad">⚠ 확인 필요</span>'}
+      <div>${esc(r.items)} · ${esc(r.at)} ${esc(r.who)}</div>${r.memo && !r.undone ? `<div style="color:var(--err);font-weight:800">${esc(r.memo).replace(/ · /g, '<br>')}</div>` : ''}
+      ${!r.undone ? `<a href="#" data-buundo="${esc(r.id)}" style="font-size:12px;color:var(--sub)">잘못 찍음 (취소)</a>` : ''}</div></div>`;
+  }).join('');
+  $('buList').querySelectorAll('a[data-buundo]').forEach(a => a.addEventListener('click', async e => {
+    e.preventDefault();
+    if(!confirm('이 박스사용 기록을 취소할까요?')) return;
+    const res = await postJsonRetry({ type: 'boxUseUndo', id: a.dataset.buundo, who: adjWho() }).catch(err => ({ ok: false, error: err.message }));
+    if(!res.ok){ alert('취소 실패: ' + res.error); return; }
+    const loc = (await buAll()).find(j => j.res && j.res.id === a.dataset.buundo); if(loc) await buDel(loc.id);
+    await buLoadServer(); buRender();
+  }));
+}
+$('buOpen').addEventListener('click', buOpenPanel);
+$('buClose').addEventListener('click', buClosePanel);
+$('buShot').addEventListener('click', buShoot);
+$('buFilter').addEventListener('click', () => { buFilterBad = !buFilterBad; buRender(); });
+$('buStBad').addEventListener('click', () => { buFilterBad = true; buRender(); });
+$('buStOk').addEventListener('click', () => { buFilterBad = false; buRender(); });
+document.addEventListener('visibilitychange', async () => { if(document.visibilityState === 'visible'){ buPump(); if(!$('buWrap').classList.contains('hidden')){ try{ if(navigator.wakeLock) buWake = await navigator.wakeLock.request('screen'); }catch(e){} } } });
+window.addEventListener('online', () => buPump());
+setTimeout(() => buPump(), 3000); // 전에 못 보낸 게 있으면 이어서
 
 /* ---------- 등록 내역 ---------- */
 async function loadBatches(){
