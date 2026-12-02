@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
 <title>재고조회</title>
 <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<!-- 12/02: 아이폰처럼 휴대폰 내장 인식기가 없는 경우에도 빠르고 튼튼한 인식기(zxing-cpp)를 쓰게 -->
+<script src="https://cdn.jsdelivr.net/npm/barcode-detector@3.2.3/dist/iife/ponyfill.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <style>
   :root{
@@ -30,7 +32,10 @@
   .btn.ghost{background:#fff;color:var(--navy);border:2px solid var(--navy)}
   .btn.danger{background:#fff;color:var(--err);border:1.5px solid var(--err);padding:6px 10px;font-size:13px}
   .btn:disabled{opacity:.5;cursor:default}
-  #reader{width:100%;border-radius:12px;overflow:hidden;background:#000;display:none;margin-bottom:10px}
+  #reader{width:100%;border-radius:12px;overflow:hidden;background:#000;display:none;margin-bottom:10px;position:relative;outline:4px solid transparent;transition:outline-color .15s}
+  #reader.hit{outline-color:#22C55E}
+  #reader video{width:100%;display:block}
+  #reader .camtip{position:absolute;left:8px;right:8px;bottom:8px;background:rgba(0,0,0,.55);color:#fff;border-radius:9px;padding:6px 8px;font-size:12.5px;font-weight:700;text-align:center;pointer-events:none}
   .hint{font-size:13px;color:var(--sub);line-height:1.5}
   .status{font-size:14px;padding:10px 12px;border-radius:10px;margin-top:10px;line-height:1.5;white-space:pre-line}
   .status.ok{background:#E9F7EF;color:var(--ok)} .status.err{background:#FDECEC;color:var(--err)} .status.info{background:var(--inbg);color:var(--in)}
@@ -535,98 +540,178 @@ $('codeInput').addEventListener('keydown', e => { if(e.key === 'Enter'){ e.preve
 /* ---------- 카메라 ---------- */
 let scanner = null, scanning = false, lastScan = { t:'', at:0 };
 const SCAN_FORMATS = () => { const F = Html5QrcodeSupportedFormats; return [F.QR_CODE, F.CODE_128, F.CODE_39, F.EAN_13, F.DATA_MATRIX]; };
-async function startCamera(){
-  if(typeof Html5Qrcode === 'undefined'){ setStatus('findStatus', 'err', '카메라 기능을 불러오지 못했어요 (인터넷 연결 확인).'); return; }
-  $('reader').style.display = 'block';
-  scanner = scanner || new Html5Qrcode('reader', { formatsToSupport: SCAN_FORMATS(), experimentalFeatures: { useBarCodeDetectorIfSupported: true }, verbose: false });
+/* 12/02: 카메라 인식 다시 만들기 — 아이폰·갤럭시 둘 다 "대충 비춰도" 읽히게
+   - 갤럭시(크롬): 휴대폰 내장 인식기(기본 카메라 앱과 같은 계열) + zxing 인식기를 번갈아 사용
+   - 아이폰: 내장 인식기가 웹에 안 열려 있어서 zxing-cpp(빠르고 기울기·뒤집힘에 강함)를 사용
+   - 화면 전체 → 안 잡히면 가운데/네 귀퉁이를 확대해서 다시 찾기 (작은 바코드, 구석에 있는 바코드)
+   - 인식기를 못 불러오면 예전 방식(html5-qrcode)으로 */
+const DET_FORMATS = ['qr_code', 'code_128', 'code_39', 'code_93', 'ean_13', 'ean_8', 'upc_a', 'itf', 'data_matrix', 'codabar'];
+let engines = null;
+async function getEngines(){
+  if(engines) return engines;
+  const list = [];
+  if('BarcodeDetector' in window){
+    try{
+      const sup = await window.BarcodeDetector.getSupportedFormats();
+      const f = DET_FORMATS.filter(x => sup.includes(x));
+      if(f.length) list.push({ name: 'native', det: new window.BarcodeDetector({ formats: f }) });
+    }catch(e){}
+  }
   try{
-    // 10/25: 대충 비춰도 읽히게 — 가운데 네모 칸(qrbox)을 없애고 화면 전체에서 찾는다. 고해상도 + 연속 초점
-    await scanner.start({ facingMode: 'environment' }, {
-      fps: 20,
-      videoConstraints: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 }, advanced: [{ focusMode: 'continuous' }] },
-    }, onScan, () => {});
-    scanning = true;
+    if(window.BarcodeDetectionAPI && window.BarcodeDetectionAPI.BarcodeDetector) list.push({ name: 'zxing', det: new window.BarcodeDetectionAPI.BarcodeDetector({ formats: DET_FORMATS }) });
+  }catch(e){}
+  engines = list;
+  return list;
+}
+let camStream = null, camTrack = null, camVideo = null, camTimer = null, useOldScanner = false;
+async function startCamera(){
+  const eng = await getEngines();
+  if(!eng.length) return startCameraOld(); // 인식기를 못 불러옴 → 예전 방식
+  const box = $('reader');
+  box.innerHTML = ''; box.style.display = 'block';
+  camVideo = document.createElement('video');
+  camVideo.setAttribute('playsinline', ''); camVideo.muted = true; camVideo.autoplay = true;
+  box.appendChild(camVideo);
+  const tip = document.createElement('div'); tip.className = 'camtip'; tip.textContent = '바코드·QR을 화면 아무 데나 비추세요 · 비스듬해도 돼요'; box.appendChild(tip);
+  try{
+    camStream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
+    camTrack = camStream.getVideoTracks()[0];
+    try{ await camTrack.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }); }catch(e){}
+    camVideo.srcObject = camStream;
+    await camVideo.play().catch(() => {});
+    scanning = true; useOldScanner = false;
     $('camBtn').textContent = '카메라 끄기';
     setupZoom();
-    startNativeAssist();
+    startScanLoop(eng);
   }catch(err){
-    $('reader').style.display = 'none';
-    setStatus('findStatus', 'err', '카메라를 켜지 못했어요. 브라우저에서 카메라 권한을 허용했는지, 주소가 https인지 확인해주세요.\n' + err);
+    box.style.display = 'none'; box.innerHTML = '';
+    setStatus('findStatus', 'err', '카메라를 켜지 못했어요. 브라우저에서 카메라 권한을 허용했는지 확인해주세요.\n' + err);
   }
 }
-// 휴대폰이 줌을 지원하면(대부분 안드로이드) 확대 버튼을 보여준다.
-// 작은 QR은 가까이 대면 초점이 안 맞아서 안 읽히므로, 한 뼘 정도 떨어져서 2배 확대가 가장 잘 읽힌다.
+// 화면 전체 → 기울여서(막대 바코드가 비스듬할 때) → 가운데·네 귀퉁이 확대 순서로 찾기. 인식기가 2개면(갤럭시) 번갈아 사용
+// (막대 바코드는 15° 정도만 기울어도 일반 인식기가 못 읽어서, 화면을 반대로 돌려서 한 번 더 찾는다)
+const SCAN_STEPS = ['full', -15, 15, 'c', -30, 30, 0, 1, 2, 3];
+function rotCanvas(src, sw, sh, deg, cv, cx, maxW){
+  const k = Math.min(1, maxW / Math.max(sw, sh)), w = sw * k, h = sh * k, r = deg * Math.PI / 180;
+  const W = Math.abs(w * Math.cos(r)) + Math.abs(h * Math.sin(r)), H = Math.abs(w * Math.sin(r)) + Math.abs(h * Math.cos(r));
+  cv.width = Math.round(W); cv.height = Math.round(H);
+  cx.save(); cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height);
+  cx.translate(W / 2, H / 2); cx.rotate(r); cx.drawImage(src, -w / 2, -h / 2, w, h); cx.restore();
+  return cv;
+}
+function cropCanvas(src, W, H, spot, cv, cx){
+  const tw = Math.round(W * 0.55), th = Math.round(H * 0.55);
+  const spots = { c: [(W - tw) / 2, (H - th) / 2], 0: [0, 0], 1: [W - tw, 0], 2: [0, H - th], 3: [W - tw, H - th] };
+  const [sx, sy] = spots[spot];
+  cv.width = Math.round(tw * 1.6); cv.height = Math.round(th * 1.6);
+  cx.drawImage(src, sx, sy, tw, th, 0, 0, cv.width, cv.height);
+  return cv;
+}
+function startScanLoop(eng){
+  clearInterval(camTimer);
+  const cv = document.createElement('canvas'), cx = cv.getContext('2d', { willReadFrequently: true });
+  let busy = false, tick = 0;
+  camTimer = setInterval(async () => {
+    if(busy || !scanning || !camVideo || !camVideo.videoWidth) return;
+    busy = true;
+    try{
+      const e = eng[tick % eng.length];
+      const step = SCAN_STEPS[Math.floor(tick / eng.length) % SCAN_STEPS.length]; tick++;
+      const W = camVideo.videoWidth, H = camVideo.videoHeight;
+      const src = step === 'full' ? camVideo : typeof step === 'number' && Math.abs(step) >= 15 ? rotCanvas(camVideo, W, H, step, cv, cx, 1400) : cropCanvas(camVideo, W, H, step, cv, cx);
+      const codes = await e.det.detect(src);
+      const hit = (codes || []).find(c => c && c.rawValue);
+      if(hit){ flashHit(); onScan(hit.rawValue); }
+    }catch(err){}
+    finally{ busy = false; }
+  }, 90);
+}
+function flashHit(){ const r = $('reader'); r.classList.add('hit'); setTimeout(() => r.classList.remove('hit'), 500); }
+// 확대 · 플래시 (지원하는 휴대폰만 — 대부분 갤럭시. 아이폰 사파리는 웹에서 확대를 지원하지 않아요)
 function setupZoom(){
   const row = $('zoomRow');
   row.querySelectorAll('button').forEach(b => b.remove());
   row.classList.add('hidden');
   let caps = null;
-  try{ caps = scanner.getRunningTrackCapabilities(); }catch(e){}
-  if(!caps || !caps.zoom || !(caps.zoom.max > 1)) return;
-  const max = caps.zoom.max;
-  const levels = [1, 1.5, 2, 3, 4].filter(z => z <= max);
-  const apply = z => {
-    scanner.applyVideoConstraints({ advanced: [{ zoom: z }] }).catch(() => {});
-    row.querySelectorAll('button').forEach(b => b.classList.toggle('primary', Number(b.dataset.z) === z));
-    row.querySelectorAll('button').forEach(b => b.classList.toggle('ghost', Number(b.dataset.z) !== z));
-  };
-  levels.forEach(z => {
+  try{ caps = useOldScanner ? scanner.getRunningTrackCapabilities() : (camTrack && camTrack.getCapabilities ? camTrack.getCapabilities() : null); }catch(e){}
+  if(!caps) return;
+  const applyC = c => useOldScanner ? scanner.applyVideoConstraints(c) : camTrack.applyConstraints(c);
+  if(caps.zoom && caps.zoom.max > 1){
+    const levels = [1, 1.5, 2, 3, 4].filter(z => z <= caps.zoom.max);
+    const apply = z => {
+      applyC({ advanced: [{ zoom: z }] }).catch(() => {});
+      row.querySelectorAll('button[data-z]').forEach(b => { b.classList.toggle('primary', Number(b.dataset.z) === z); b.classList.toggle('ghost', Number(b.dataset.z) !== z); });
+    };
+    levels.forEach(z => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'btn ghost'; b.style.padding = '6px 12px'; b.style.fontSize = '14px';
+      b.dataset.z = z; b.textContent = z + '배';
+      b.addEventListener('click', () => apply(z));
+      row.appendChild(b);
+    });
+    apply(levels.includes(1.5) ? 1.5 : levels[levels.length - 1]);
+    row.classList.remove('hidden');
+  }
+  if(caps.torch){
+    let on = false;
     const b = document.createElement('button');
-    b.type = 'button'; b.className = 'btn ghost'; b.style.padding = '6px 12px'; b.style.fontSize = '14px';
-    b.dataset.z = z; b.textContent = z + '배';
-    b.addEventListener('click', () => apply(z));
-    row.appendChild(b);
-  });
-  row.classList.remove('hidden');
-  apply(levels.includes(1.5) ? 1.5 : levels[levels.length - 1]); // 기본 1.5배 (너무 확대하면 화면에 넣기 어려워서)
+    b.type = 'button'; b.className = 'btn ghost'; b.style.padding = '6px 12px'; b.style.fontSize = '14px'; b.textContent = '💡 플래시';
+    b.addEventListener('click', () => { on = !on; applyC({ advanced: [{ torch: on }] }).catch(() => {}); b.classList.toggle('primary', on); b.classList.toggle('ghost', !on); });
+    row.appendChild(b); row.classList.remove('hidden');
+  }
 }
-// 휴대폰에 내장된 바코드 인식기(대부분 안드로이드 크롬)가 있으면 같이 돌린다: 화면 전체 + 화면 일부를 돌아가며 확대해서 검사
-// → QR이 화면 구석에 작게 있거나 비스듬해도 잡힌다. (아이폰처럼 없으면 기존 인식만 사용)
-let nativeTimer = null;
-function startNativeAssist(){
-  stopNativeAssist();
-  if(!('BarcodeDetector' in window)) return;
-  let det = null;
-  try{ det = new BarcodeDetector({ formats: ['qr_code', 'code_128', 'code_39', 'ean_13', 'data_matrix'] }); }catch(e){ return; }
-  const cv = document.createElement('canvas'), cx = cv.getContext('2d', { willReadFrequently: true });
-  let busy = false, tick = 0;
-  nativeTimer = setInterval(async () => {
-    if(busy || !scanning) return;
-    const v = document.querySelector('#reader video');
-    if(!v || !v.videoWidth) return;
-    busy = true;
-    try{
-      let codes = await det.detect(v);
-      if(!codes.length){
-        const W = v.videoWidth, H = v.videoHeight, tw = Math.round(W * 0.55), th = Math.round(H * 0.55);
-        const spots = [[(W - tw) / 2, (H - th) / 2], [0, 0], [W - tw, 0], [0, H - th], [W - tw, H - th]];
-        const [sx, sy] = spots[tick++ % spots.length];
-        cv.width = Math.round(tw * 1.6); cv.height = Math.round(th * 1.6);
-        cx.drawImage(v, sx, sy, tw, th, 0, 0, cv.width, cv.height);
-        codes = await det.detect(cv);
-      }
-      if(codes.length && codes[0].rawValue) onScan(codes[0].rawValue);
-    }catch(e){}
-    finally{ busy = false; }
-  }, 120);
+// 예전 방식 (인식기를 못 불러왔을 때만)
+async function startCameraOld(){
+  if(typeof Html5Qrcode === 'undefined'){ setStatus('findStatus', 'err', '카메라 기능을 불러오지 못했어요 (인터넷 연결 확인).'); return; }
+  $('reader').innerHTML = ''; $('reader').style.display = 'block';
+  scanner = scanner || new Html5Qrcode('reader', { formatsToSupport: SCAN_FORMATS(), experimentalFeatures: { useBarCodeDetectorIfSupported: true }, verbose: false });
+  try{
+    await scanner.start({ facingMode: 'environment' }, { fps: 20, videoConstraints: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 }, advanced: [{ focusMode: 'continuous' }] } }, t => { flashHit(); onScan(t); }, () => {});
+    scanning = true; useOldScanner = true;
+    $('camBtn').textContent = '카메라 끄기';
+    setupZoom();
+  }catch(err){
+    $('reader').style.display = 'none';
+    setStatus('findStatus', 'err', '카메라를 켜지 못했어요. 브라우저에서 카메라 권한을 허용했는지, 주소가 https인지 확인해주세요.\n' + err);
+  }
 }
-function stopNativeAssist(){ clearInterval(nativeTimer); nativeTimer = null; }
 async function stopCamera(){
-  stopNativeAssist();
-  if(scanner && scanning){ try{ await scanner.stop(); }catch(e){} }
+  clearInterval(camTimer); camTimer = null;
+  if(useOldScanner){ if(scanner && scanning){ try{ await scanner.stop(); }catch(e){} } }
+  else{ try{ if(camStream) camStream.getTracks().forEach(t => t.stop()); }catch(e){} camStream = null; camTrack = null; if(camVideo){ camVideo.srcObject = null; } camVideo = null; $('reader').innerHTML = ''; }
   scanning = false;
   $('reader').style.display = 'none';
   $('zoomRow').classList.add('hidden');
   $('camBtn').textContent = '카메라로 찍기';
+}
+// 사진에서 찾기: 전체 → 작게 줄여서 → 9칸으로 나눠 확대
+async function detectInImage(file){
+  const eng = await getEngines();
+  if(!eng.length) return null;
+  let bmp = null;
+  try{ bmp = await createImageBitmap(file); }catch(e){ return null; }
+  const cv = document.createElement('canvas'), cx = cv.getContext('2d', { willReadFrequently: true });
+  const tryOn = async src => { for(const e of eng){ try{ const c = await e.det.detect(src); const h = (c || []).find(x => x && x.rawValue); if(h) return h.rawValue; }catch(err){} } return null; };
+  const draw = (sx, sy, sw, sh, maxW) => { const k = Math.min(1, maxW / sw); cv.width = Math.round(sw * k); cv.height = Math.round(sh * k); cx.drawImage(bmp, sx, sy, sw, sh, 0, 0, cv.width, cv.height); return cv; };
+  const W = bmp.width, H = bmp.height;
+  let r = await tryOn(draw(0, 0, W, H, 2000)); if(r) return r;
+  r = await tryOn(draw(0, 0, W, H, 1100)); if(r) return r;
+  for(const d of [-15, 15, -30, 30, -8, 8]){ r = await tryOn(rotCanvas(bmp, W, H, d, cv, cx, 1800)); if(r) return r; } // 비스듬한 막대 바코드
+  for(let gy = 0; gy < 3; gy++) for(let gx = 0; gx < 3; gx++){
+    const tw = W / 2, th = H / 2;
+    r = await tryOn(draw(gx * W / 4, gy * H / 4, tw, th, 1600)); if(r) return r;
+  }
+  return null;
 }
 // 사진으로 읽기: 휴대폰 기본 카메라로 찍은 사진(고해상도·초점 맞춤)에서 QR/바코드를 찾는다 → 작은 QR에 가장 확실
 let photoDecoder = null;
 $('photoInput').addEventListener('change', async e => {
   const file = e.target.files[0]; e.target.value = '';
   if(!file) return;
-  if(typeof Html5Qrcode === 'undefined'){ setStatus('findStatus', 'err', '읽기 기능을 불러오지 못했어요 (인터넷 연결 확인).'); return; }
   if(scanning) await stopCamera();
-  setStatus('findStatus', 'info', '사진에서 QR을 찾는 중...');
+  setStatus('findStatus', 'info', '사진에서 QR·바코드를 찾는 중...');
+  try{ const t = await detectInImage(file); if(t){ setStatus('findStatus', '', ''); if(navigator.vibrate) navigator.vibrate(60); lookup(t); return; } }catch(e){}
+  if(typeof Html5Qrcode === 'undefined'){ setStatus('findStatus', 'err', '사진에서 QR·바코드를 찾지 못했어요. 바코드가 화면 가운데 오도록, 흔들리지 않게 다시 찍어주세요.'); return; }
   photoDecoder = photoDecoder || new Html5Qrcode('photoDecoder', { formatsToSupport: SCAN_FORMATS(), experimentalFeatures: { useBarCodeDetectorIfSupported: true }, verbose: false });
   try{
     const text = await photoDecoder.scanFile(file, false);
@@ -634,7 +719,7 @@ $('photoInput').addEventListener('change', async e => {
     if(navigator.vibrate) navigator.vibrate(60);
     lookup(text);
   }catch(err){
-    setStatus('findStatus', 'err', '사진에서 QR을 찾지 못했어요. QR이 화면 가운데 오도록, 흔들리지 않게 다시 찍어주세요.');
+    setStatus('findStatus', 'err', '사진에서 QR·바코드를 찾지 못했어요. 바코드가 화면 가운데 오도록, 흔들리지 않게 다시 찍어주세요.');
   }
 });
 function onScan(text){
