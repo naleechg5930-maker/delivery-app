@@ -2098,6 +2098,53 @@ function processBoxComboQr(facRaw, no, rest){
   try{ updateBoxOutBtn(); }catch(e){}
 }
 
+/* ===== 12/03: 휴대폰 박스출고 (바코드 훼손 박스) =====
+   재고조회 [🚚 박스출고]로 라벨 글씨를 읽어 박스를 찾고 이 전표로 보내면 → 이 노트북이 6초마다 받아서
+   박스 QR(HB|공장|번호 + 품목)을 찍은 것과 똑같이 반영 (이미 출고된 박스·남은 수량보다 많음·전표에 없는 품목이면 반영 안 함) */
+let boApplied = {};
+try{ boApplied = JSON.parse(localStorage.getItem('boApplied') || '{}'); }catch(e){ boApplied = {}; }
+let boBusy = false, boLastKey = 0;
+document.addEventListener('keydown', () => { boLastKey = Date.now(); }, true);
+function boApply(ph){
+  const lines = String(ph.items || '').split(/\s*,\s*/).map(x => x.trim()).filter(Boolean);
+  const total = lines.reduce((a, x) => a + (Number(x.split(/\s+/)[1]) || 0), 0);
+  const label = (ph.factory ? ph.factory + '-' : '') + ph.no;
+  const before = boxScanEvents.length;
+  processBoxComboQr(ph.factory || '', String(Number(ph.no)), lines);
+  if(boxScanEvents.length > before){
+    showBanner('ok', `📷 휴대폰 박스 ${escapeHtml(label)} 반영됨 · ${total}개`, '박스출고', `${escapeHtml(lines.join(' · '))}${ph.ship ? ' · 출하 ' + escapeHtml(boxMD(ph.ship)) : ''} — ${escapeHtml(ph.who || '')} 휴대폰 ${escapeHtml(ph.at || '')}`, '📷');
+    addScreenOnlyLog(`📷 휴대폰 박스 ${label}`, `박스출고 ${total}개 (${lines.join(', ')})`, '박스');
+    return `✔ 노트북 반영 (${label} ${total}개)`;
+  }
+  let why = '';
+  try{ why = (statusBanner.querySelector('.desc') || {}).textContent || ''; }catch(e){}
+  addScreenOnlyLog(`📷 휴대폰 박스 ${label}`, '반영 안 됨: ' + why);
+  showBanner('warn', `📷 휴대폰 박스 ${escapeHtml(label)} 반영 안 함`, '박스출고', escapeHtml(why || '이 전표와 안 맞아요') + ` — ${escapeHtml(ph.who || '')} 휴대폰 ${escapeHtml(ph.at || '')}`, '✋');
+  return '⚠ 반영 안 됨 — ' + (why || '노트북 화면 확인').slice(0, 150);
+}
+async function boPoll(){
+  if(boBusy || !gasWebhookUrl || window.__sortMode || !currentDocumentKey || !items || !items.length) return;
+  if(Date.now() - boLastKey < 2500) return; // 스캐너로 찍는 중이면 잠깐 기다림
+  if(typeof boxChoiceBlocking !== 'undefined' && boxChoiceBlocking) return;
+  const doc = canonicalDocKeyJS(currentDocumentKey);
+  if(!doc) return;
+  boBusy = true;
+  try{
+    const d = await (await fetchWithTimeout(gasWebhookUrl + '?action=getBoxOutPhotos&doc=' + encodeURIComponent(doc), {}, 15000)).json();
+    if(!d || !d.ok) return;
+    for(const ph of d.list || []){
+      if(ph.done || boApplied[ph.id]) continue;
+      if(canonicalDocKeyJS(currentDocumentKey) !== doc || !items.length) break; // 그새 다른 전표로 넘어감
+      let r; try{ r = boApply(ph); }catch(e){ r = '⚠ 반영 오류: ' + e.message; }
+      boApplied[ph.id] = Date.now();
+      try{ const cut = Date.now() - 3 * 864e5; Object.keys(boApplied).forEach(k => { if(boApplied[k] < cut) delete boApplied[k]; }); localStorage.setItem('boApplied', JSON.stringify(boApplied)); }catch(e){}
+      fetch(gasWebhookUrl, { method:'POST', body: JSON.stringify({ type:'boxOutPhotoDone', id: ph.id, result: r }) }).catch(() => {});
+    }
+  }catch(e){ /* 다음에 다시 */ }
+  finally{ boBusy = false; }
+}
+setInterval(boPoll, 6000);
+
 function handleMultiLineScan(lines, singleHandler){
   singleHandler = singleHandler || handleScanRaw;
   lines = lines.map(l => containsHangul(l) ? hangulToEnglish(l) : l);
