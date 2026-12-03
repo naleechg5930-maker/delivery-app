@@ -153,6 +153,7 @@
     <span class="status-span" id="packingListStatus">아직 업로드된 패킹리스트가 없습니다</span>
   </div>
   <div class="row" id="boxCandidateArea" style="display:none;"></div>
+  <div id="ipCountEl" style="display:none; font-size:13px; font-weight:800; color:#0F766E; margin:4px 0;" title="휴대폰 재고조회 → 📷 입고사진으로 찍은 마대를 자동으로 받아서 체크해요"></div>
 </div>
 
 <div class="top-controls">
@@ -623,7 +624,9 @@ function flushScanBuffer(){
   if(!parts.length){ lines.forEach(l => handleSingleRaw(l)); return; }
   parts.forEach(p => processScan(p.qty > 1 ? p.code + p.qty : p.code));
 }
+let lastLocalScanAt = 0;
 scanInput.addEventListener('keydown', (e)=>{
+  lastLocalScanAt = Date.now();
   if(e.key !== 'Enter' && e.key !== 'Tab') return;
   e.preventDefault(); // 탭이 와도 포커스가 다른 버튼으로 넘어가지 않게
   scanLineBuffer.push(scanInput.value);
@@ -634,6 +637,77 @@ scanInput.addEventListener('keydown', (e)=>{
 scanInput.addEventListener('input', ()=>{
   if(scanJoinTimer){ clearTimeout(scanJoinTimer); scanJoinTimer = setTimeout(flushScanBuffer, SCAN_JOIN_WAIT_MS); }
 });
+/* ===================== 12/03: 휴대폰 입고사진 받기 =====================
+   입고 찍다가 바코드가 훼손된 마대 → 휴대폰 재고조회 "📷 입고사진"으로 라벨을 찍으면 서버에 올라옴
+   → 이 화면이 10초마다 받아서 스캐너로 찍은 것처럼 그 박스를 체크 (박스 단위 검수 모드 + 패킹리스트가 열려 있을 때)
+   → 체크된 줄 메모에 "📷 휴대폰 사진 + 링크"가 붙고, 시트 저장 때 같이 저장됨 */
+let ipApplied = {}, ipDate = '', ipBusy = false, ipCount = 0;
+function ipLoadApplied(d){ ipDate = d; try{ ipApplied = JSON.parse(localStorage.getItem('ipApplied_' + d) || '{}'); }catch(e){ ipApplied = {}; } }
+function ipSaveApplied(){ try{ localStorage.setItem('ipApplied_' + ipDate, JSON.stringify(ipApplied)); }catch(e){} }
+function ipResetBoxState(){ awaitingItemScanFor = null; currentBoxNumber = null; lockedFactory = null; try{ document.getElementById('boxCandidateArea').style.display = 'none'; }catch(e){} }
+function ipApply(ph){
+  const boxNo = String(ph.boxNo || '').replace(/\D/g, '');
+  const timeStr = new Date().toLocaleTimeString('ko-KR', {hour12:false});
+  const who = ph.who ? ` (${ph.who})` : '';
+  if(!boxNo) return { ok: false, keep: true, msg: '박스번호 없음 — 노트북에서 확인 필요' };
+  const facs = [...new Set(packingListData.map(p => String(p.factory).toUpperCase()))];
+  const fac = ph.factory ? facs.find(f => f === String(ph.factory).toUpperCase()) : '';
+  let cands = packingListData.filter(p => p.boxNumber === boxNo && (!fac || String(p.factory).toUpperCase() === fac));
+  if(!cands.length) cands = packingListData.filter(p => p.boxNumber === boxNo);
+  if(!cands.length) return { ok: false, keep: true, msg: `${boxNo}번 — 이 노트북 패킹리스트에 없음` };
+  if(cands.every(p => p.matched)) return { ok: true, msg: `${fac || cands[0].factory} ${boxNo}번 — 이미 체크된 박스` };
+  const before = new Set(packingListData.filter(p => p.matched));
+  const extrasBefore = inboundExtras.length;
+  ipResetBoxState();
+  const prevSound = soundOn;
+  handleBoxNumberScan(fac ? fac + '-' + boxNo : boxNo);
+  if(ph.items && ph.items.length){
+    if(awaitingItemScanFor) handleItemScanForBox(ph.items.map(i => i.code + i.qty).join(''));
+  } else if(awaitingItemScanFor && lockedFactory){
+    // 품목 QR까지 망가진 마대: 사진을 증거로 이 박스 전체를 체크
+    awaitingItemScanFor.filter(c => c.factory === lockedFactory && !c.matched).forEach(c => { c.matched = true; c.matchedAt = Date.now(); c.scanQty = c.qty; okCount += c.qty; });
+    addLog(timeStr, boxNo, true, `${lockedFactory} ${boxNo}번 — 품목 QR 없이 사진으로 확인`);
+    renderBoxItemsTable(); updateMiniStats();
+  } else if(awaitingItemScanFor){
+    const r = { ok: false, keep: true, msg: `${boxNo}번 — 같은 번호 공장이 여러 곳이라 노트북에서 공장 확인 필요 (품목 QR 없음)` };
+    return r; // 공장 버튼이 떠 있는 상태로 둠 → 사람이 고르고 처리
+  }
+  soundOn = prevSound;
+  const newly = packingListData.filter(p => p.matched && !before.has(p));
+  const link = /^https?:/.test(ph.url || '') ? ' ' + ph.url : '';
+  newly.forEach(p => { p.photo = ph.url || ''; p.memo = (p.memo ? p.memo + ' · ' : '') + '📷 휴대폰 사진' + link; });
+  inboundExtras.slice(extrasBefore).forEach(x => { x.memo = (x.memo ? x.memo + ' · ' : '') + '📷 휴대폰 사진' + link; });
+  const f2 = newly[0] ? newly[0].factory : (fac || '');
+  ipResetBoxState();
+  renderBoxItemsTable(); updateMiniStats();
+  if(newly.length){
+    const bad = newly.filter(p => p.verdict).length + (inboundExtras.length - extrasBefore);
+    showBanner(bad ? 'err' : 'ok', `📷 휴대폰 사진으로 ${f2} ${boxNo}번 확인됨${who}`, newly.map(p => `${p.name}/${p.size}(${p.scanQty || p.qty}개)`).join(', ') + (bad ? ' · 확인 필요 있음 (자동 기록됨)' : '') + ' — 다음 박스번호를 찍으세요', '📷');
+    return { ok: true, msg: `${f2} ${boxNo}번 ${newly.length}건 확인${bad ? ' · 확인 필요 ' + bad : ''}` };
+  }
+  showBanner('err', `📷 휴대폰 사진 ${boxNo}번 — 맞는 품목이 없어요${who}`, (ph.items || []).map(i => i.code + ' ' + i.qty).join(', ') + ' — 자동 기록됨', '📷');
+  return { ok: false, msg: `${boxNo}번 — 품목이 패킹리스트와 다름 (자동 기록)` };
+}
+async function ipPoll(){
+  if(ipBusy || !gasWebhookUrl || !boxMode || !packingListData.length) return;
+  if(Date.now() - lastLocalScanAt < 4000) return; // 사람이 찍는 중이면 잠깐 기다림
+  ipBusy = true;
+  try{
+    const d = await (await fetch(gasWebhookUrl + '?action=getInboundPhotos')).json();
+    if(!d || !d.ok) return;
+    if(d.date !== ipDate) ipLoadApplied(d.date);
+    for(const ph of d.list || []){
+      if(ipApplied[ph.id] || ph.done) continue;
+      if(Date.now() - lastLocalScanAt < 4000) break;
+      let r; try{ r = ipApply(ph); }catch(e){ r = { ok: false, keep: true, msg: '반영 오류: ' + e.message }; }
+      ipApplied[ph.id] = r.msg || '1'; ipSaveApplied(); ipCount++;
+      try{ const el = document.getElementById('ipCountEl'); if(el){ el.textContent = `📷 휴대폰 사진 ${ipCount}건 받음`; el.style.display = ''; } }catch(e){}
+      fetch(gasWebhookUrl, { method: 'POST', body: JSON.stringify({ type: 'inboundPhotoDone', id: ph.id, result: r.msg, done: r.keep ? false : true }) }).catch(() => {});
+    }
+  }catch(e){}
+  finally{ ipBusy = false; }
+}
+setInterval(ipPoll, 10000);
 function focusInput(){ scanInput.focus(); }
 document.addEventListener('click', (e)=>{
   if(!e.target.closest('input, button, .overlay')) focusInput();

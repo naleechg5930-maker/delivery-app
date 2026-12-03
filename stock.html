@@ -144,7 +144,7 @@
   <div style="display:flex;gap:8px;margin-top:14px"><button type="button" class="btn ghost" id="adjCancel" style="flex:1">취소</button><button type="button" class="btn primary" id="adjSave" style="flex:2">저장 → 모두에게 반영</button></div>
 </div></div>
 <div id="buWrap" class="hidden">
-  <div id="buHead"><b>📦 박스사용</b><span id="buWho" style="font-size:12.5px;opacity:.9"></span><button type="button" id="buClose">닫기</button></div>
+  <div id="buHead"><b id="buTitle">📦 박스사용</b><span id="buWho" style="font-size:12.5px;opacity:.9"></span><button type="button" id="buClose">닫기</button></div>
   <div class="bu-stat">
     <div id="buStWait" style="background:#E0E7FF;color:#3730A3"><b>0</b>처리 중</div>
     <div id="buStOk" style="background:#DCFCE7;color:#166534"><b>0</b>완료</div>
@@ -157,7 +157,7 @@
   <div id="buResult"></div>
   <div class="bu-card" id="buNameCard" style="display:none"><b>이름</b><div class="hint" style="margin:2px 0 6px">누가 박스를 썼는지 남겨요 (처음 한 번만)</div><input type="text" id="buName" placeholder="이름" autocomplete="off"></div>
   <div class="bu-card"><div style="display:flex;justify-content:space-between;align-items:center"><b id="buListTitle">오늘 박스사용</b><button type="button" class="btn ghost" id="buFilter" style="padding:5px 10px;font-size:13px">⚠ 확인 필요만</button></div><div id="buList" class="hint" style="margin-top:6px">아직 없어요</div></div>
-  <div class="hint" style="margin:0 14px 24px">찍은 건 이 휴대폰에 먼저 저장돼요. 인터넷이 끊기거나 화면을 닫아도, 다시 열면 이어서 저장돼요. 재고 수량에는 아직 영향이 없어요.</div>
+  <div class="hint" id="buFoot" style="margin:0 14px 24px">찍은 건 이 휴대폰에 먼저 저장돼요. 인터넷이 끊기거나 화면을 닫아도, 다시 열면 이어서 저장돼요. 재고 수량에는 아직 영향이 없어요.</div>
 </div>
 <div id="sheetWrap" class="hidden">
   <div class="sheetDim" id="sheetDim"></div>
@@ -180,7 +180,10 @@
       <input type="file" id="photoInput" accept="image/*" capture="environment" style="display:none">
       <button type="button" class="btn ghost" id="refreshBtn" aria-label="새로고침" style="padding:12px 12px">⟳</button>
     </div>
-    <button type="button" class="btn" id="buOpen" style="width:100%;margin-top:8px;background:#B45309;color:#fff;border:none;padding:13px;font-size:16px;font-weight:900">📦 박스사용 (마대 라벨 찍기)</button>
+    <div class="row" style="margin-top:8px;gap:8px">
+      <button type="button" class="btn" id="buOpen" style="flex:1;min-width:0;background:#B45309;color:#fff;border:none;padding:13px 6px;font-size:15.5px;font-weight:900">📦 박스사용</button>
+      <button type="button" class="btn" id="ipOpen" style="flex:1;min-width:0;background:#0F766E;color:#fff;border:none;padding:13px 6px;font-size:15.5px;font-weight:900">📷 입고사진</button>
+    </div>
     <div id="findStatus"></div>
   </div>
   <div id="resultArea"></div>
@@ -1322,16 +1325,27 @@ function buParseText(t){
 }
 
 let buStream = null, buTrack = null, buVideo = null, buTimer = null, buLast = null, buPending = null, buFilterBad = false, buWake = null, buRunning = false;
-async function buOpenPanel(){
+// 12/03: 같은 촬영 화면을 두 가지로 씀 — use: 박스사용 · in: 입고사진 (입고 찍다가 바코드 훼손된 마대 → 노트북 입고프로그램이 받아서 체크)
+let buMode = 'use', ipTimer = null;
+const BU_MODE = {
+  use: { title: '📦 박스사용', color: '#B45309', list: '오늘 박스사용', foot: '찍은 건 이 휴대폰에 먼저 저장돼요. 인터넷이 끊기거나 화면을 닫아도, 다시 열면 이어서 저장돼요. 재고 수량에는 아직 영향이 없어요.' },
+  in: { title: '📷 입고사진', color: '#0F766E', list: '오늘 입고사진', foot: '입고 찍다가 바코드가 안 찍히는 마대를 찍으면, 노트북 입고프로그램이 10초 안에 받아서 그 박스를 체크해요 (노트북에 그날 패킹리스트가 열려 있어야 해요). 사진은 드라이브 "입고사진" 폴더에 보관돼요.' }
+};
+async function buOpenPanel(mode){
+  buMode = mode === 'in' ? 'in' : 'use';
+  const M = BU_MODE[buMode];
+  $('buTitle').textContent = M.title; $('buHead').style.background = M.color; $('buShot').style.borderColor = M.color; $('buFoot').textContent = M.foot;
+  buServer = []; buFilterBad = false;
   if(scanning) await stopCamera();
   $('buWrap').classList.remove('hidden');
+  clearInterval(ipTimer); if(buMode === 'in') ipTimer = setInterval(buLoadServer, 15000); // 노트북 반영 여부 새로 보기
   $('buName').value = adjWho(); $('buNameCard').style.display = adjWho() ? 'none' : ''; $('buWho').textContent = adjWho();
   $('buResult').innerHTML = ''; buPending = null; $('buCamArea').style.display = '';
   try{ if(navigator.wakeLock) buWake = await navigator.wakeLock.request('screen'); }catch(e){}
   buRender(); buStartCam(); buPump(); buLoadServer();
 }
 async function buClosePanel(){
-  clearInterval(buTimer); buTimer = null;
+  clearInterval(buTimer); buTimer = null; clearInterval(ipTimer); ipTimer = null;
   try{ if(buStream) buStream.getTracks().forEach(t => t.stop()); }catch(e){}
   buStream = null; buTrack = null; buVideo = null; $('buCam').querySelectorAll('video,canvas').forEach(x => x.remove());
   try{ if(buWake) await buWake.release(); }catch(e){} buWake = null;
@@ -1385,21 +1399,24 @@ async function buShoot(){
       for(const e of eng){ try{ codes = await e.det.detect(sm); }catch(err){} if(buParseCodes(codes).items.length) break; }
       r = buParseCodes(codes); srcForCrop = sm;
     }
-    if(!r.items.length){ $('buTip').textContent = '⚠ 품목 QR을 못 찾았어요. 라벨이 화면에 다 들어오게 다시 찍어주세요'; if(navigator.vibrate) navigator.vibrate([80, 60, 80]); return; }
+    if(!r.items.length && buMode !== 'in'){ $('buTip').textContent = '⚠ 품목 QR을 못 찾았어요. 라벨이 화면에 다 들어오게 다시 찍어주세요'; if(navigator.vibrate) navigator.vibrate([80, 60, 80]); return; }
     let fields = null; try{ fields = r.main && r.main.c && buCropFields(srcForCrop, r.main.c); }catch(e){}
-    const job = { id: 'C' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), at: Date.now(), boxNo: r.boxNo, items: r.items,
-      thumb: buThumb(full, W, H), fields: fields ? fields.toDataURL('image/jpeg', 0.85) : '', state: 'new', ocr: null, res: null, who: adjWho() };
+    const job = { id: 'C' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), at: Date.now(), boxNo: r.boxNo, items: r.items, mode: buMode,
+      thumb: buThumb(full, W, H), fields: fields ? fields.toDataURL('image/jpeg', 0.85) : '', state: 'new', ocr: null, res: null, who: adjWho(),
+      photo: buMode === 'in' ? (() => { const k = Math.min(1, 1280 / Math.max(W, H)); const c = document.createElement('canvas'); c.width = Math.round(W * k); c.height = Math.round(H * k); c.getContext('2d').drawImage(full, 0, 0, c.width, c.height); return c.toDataURL('image/jpeg', 0.72); })() : '' };
     if(navigator.vibrate) navigator.vibrate(60);
     buPending = job;
     $('buCamArea').style.display = 'none';
     $('buResult').innerHTML = `<div class="bu-card" style="border:3px solid #22C55E"><div style="display:flex;gap:12px"><img src="${job.thumb}" style="width:92px;height:92px;object-fit:cover;border-radius:10px">
-      <div><div class="hint">QR로 바로 읽음</div><div style="font-size:22px;font-weight:900;color:var(--navy)">${job.boxNo ? '박스 ' + esc(job.boxNo) + '번' : '<span style="color:var(--err)">번호 QR 못 읽음</span>'}</div>${job.items.length > 1 ? `<span class="bu-tag" style="background:#FEF3C7;color:#92400E;margin:0">합본 ${job.items.length}품목 · ${job.items.reduce((a, x) => a + x.qty, 0)}장</span>` : ''}</div></div>
+      <div><div class="hint">${job.items.length ? 'QR로 바로 읽음' : '⚠ 품목 QR을 못 읽었어요 — 사진만 보내요'}</div><div style="font-size:22px;font-weight:900;color:var(--navy)">${job.boxNo ? '박스 ' + esc(job.boxNo) + '번' : '<span style="color:var(--err)">번호 QR 못 읽음</span>'}</div>${job.items.length > 1 ? `<span class="bu-tag" style="background:#FEF3C7;color:#92400E;margin:0">합본 ${job.items.length}품목 · ${job.items.reduce((a, x) => a + x.qty, 0)}장</span>` : ''}</div></div>
       <div style="margin-top:10px;font-weight:800;line-height:1.8">${job.items.map(x => `${esc(x.code)} · ${x.qty}장`).join('<br>')}</div>
-      <div class="hint" style="margin-top:4px">⏳ 공장 · C/T No. · 출하일 글자 확인과 저장은 뒤에서 진행돼요</div>
+      ${!job.boxNo || !job.items.length ? `<div style="margin-top:8px"><b>박스번호</b> <span class="hint">(라벨의 C/T No. 숫자)</span><input type="text" id="buBoxNo" inputmode="numeric" placeholder="예: 8" value="${esc(job.boxNo || '')}" style="margin-top:4px;font-size:20px;font-weight:900"></div>` : ''}
+      <div class="hint" style="margin-top:4px">⏳ 공장 · C/T No. · 출하일 글자 확인과 ${job.mode === 'in' ? '사진 저장·노트북 전달' : '저장'}은 뒤에서 진행돼요</div>
       <button type="button" class="btn primary" id="buOk" style="width:100%;margin-top:10px;padding:14px;font-size:17px">✔ 확인 → 다음 마대 찍기</button>
       <button type="button" class="btn ghost" id="buRetake" style="width:100%;margin-top:8px">다시 찍기</button></div>`;
     $('buOk').onclick = async () => {
       if(!adjWho()){ const n = $('buName').value.trim(); if(!n){ $('buNameCard').style.display = ''; $('buName').focus(); $('buName').style.borderColor = 'var(--err)'; return; } try{ localStorage.setItem('stockWho', n); }catch(e){} $('buWho').textContent = n; $('buNameCard').style.display = 'none'; }
+      if($('buBoxNo')){ const bn = $('buBoxNo').value.replace(/\D/g, ''); if(!bn && !job.items.length){ $('buBoxNo').style.borderColor = 'var(--err)'; $('buBoxNo').focus(); return; } job.boxNo = bn || job.boxNo; }
       job.who = adjWho(); await buPut(job); buPending = null; $('buResult').innerHTML = ''; $('buCamArea').style.display = ''; buRender(); buPump();
     };
     $('buRetake').onclick = () => { buPending = null; $('buResult').innerHTML = ''; $('buCamArea').style.display = ''; };
@@ -1442,9 +1459,13 @@ async function buPump(){
           await buPut(j); buRender(); progressed = true;
         } else if(!j.ocr){ j.ocr = { factory: '', ct: '', date: '' }; }
         try{
-          const res = await postJson({ type: 'boxUse', clientId: j.id, boxNo: j.boxNo, items: j.items, who: j.who, ocrFactory: j.ocr.factory, ocrCt: j.ocr.ct, ocrDate: j.ocr.date });
+          const res = j.mode === 'in'
+            ? await postJson({ type: 'inboundPhoto', clientId: j.id, boxNo: j.boxNo, items: j.items, who: j.who, ocrFactory: j.ocr.factory, ocrCt: j.ocr.ct, ocrDate: j.ocr.date, photo: j.photo })
+            : await postJson({ type: 'boxUse', clientId: j.id, boxNo: j.boxNo, items: j.items, who: j.who, ocrFactory: j.ocr.factory, ocrCt: j.ocr.ct, ocrDate: j.ocr.date });
           if(!res.ok) throw new Error(res.error || '저장 실패');
+          if(j.mode === 'in'){ res.status = '정상'; res.factory = j.ocr.factory; j.photo = ''; } // 보낸 뒤엔 큰 사진은 휴대폰에서 지움
           j.res = res; j.state = 'done'; await buPut(j); progressed = true;
+          if(j.mode === 'in') buLoadServer();
           if(res.status !== '정상' && navigator.vibrate) navigator.vibrate([120, 80, 120]);
         }catch(e){ j.err = String(e.message || e); await buPut(j); }
         buRender();
@@ -1454,15 +1475,26 @@ async function buPump(){
   }finally{ buRunning = false; buRender(); }
 }
 let buServer = [];
-async function buLoadServer(){ try{ const d = await getJson('action=getBoxUses&days=1'); if(d.ok){ buServer = d.list || []; buRender(); } }catch(e){} }
+async function buLoadServer(){
+  try{
+    if(buMode === 'in'){
+      const d = await getJson('action=getInboundPhotos');
+      if(d.ok){ buServer = (d.list || []).reverse().map(r => ({ id: r.id, at: r.at, factory: r.factory, boxNo: r.boxNo, items: r.items.map(x => x.code + ' ' + x.qty).join(', '), who: r.who, clientId: r.clientId,
+        status: r.done ? '정상' : '대기', memo: r.done ? '' : '', ipDone: r.done, ipResult: r.result, url: r.url, undone: '' })); buRender(); }
+      return;
+    }
+    const d = await getJson('action=getBoxUses&days=1'); if(d.ok){ buServer = d.list || []; buRender(); }
+  }catch(e){}
+}
 async function buRender(){
-  const local = await buAll();
+  const local = (await buAll()).filter(j => (j.mode || 'use') === buMode);
   const wait = local.filter(j => j.state !== 'done');
   const doneLocal = local.filter(j => j.state === 'done');
   // 서버 내역 + 이 휴대폰 내역 합치기 (같은 사진은 하나로)
   const rows = [];
   const seen = {};
-  wait.concat(doneLocal).sort((a, b) => b.at - a.at).forEach(j => { seen[j.id] = true; rows.push({ local: j }); });
+  const srvBy = {}; buServer.forEach(r => { if(r.clientId) srvBy[r.clientId] = r; });
+  wait.concat(doneLocal).sort((a, b) => b.at - a.at).forEach(j => { seen[j.id] = true; rows.push({ local: j, srvInfo: srvBy[j.id] }); });
   buServer.forEach(r => { if(r.clientId && seen[r.clientId]) return; rows.push({ srv: r }); });
   const isBad = x => x.srv ? (x.srv.status !== '정상' && !x.srv.undone) : (x.local.state === 'done' && x.local.res && x.local.res.status !== '정상');
   const isOk = x => x.srv ? (x.srv.status === '정상' && !x.srv.undone) : (x.local.state === 'done' && x.local.res && x.local.res.status === '정상');
@@ -1470,21 +1502,27 @@ async function buRender(){
   $('buStOk').querySelector('b').textContent = rows.filter(isOk).length;
   $('buStBad').querySelector('b').textContent = rows.filter(isBad).length;
   const show = buFilterBad ? rows.filter(isBad) : rows;
-  $('buListTitle').textContent = buFilterBad ? '⚠ 확인 필요' : '오늘 박스사용';
+  $('buListTitle').textContent = buFilterBad ? '⚠ 확인 필요' : BU_MODE[buMode].list;
   $('buFilter').textContent = buFilterBad ? '전체 보기' : '⚠ 확인 필요만';
   if(!show.length){ $('buList').textContent = buFilterBad ? '확인 필요한 박스가 없어요' : '아직 없어요'; return; }
   $('buList').innerHTML = show.slice(0, 60).map(x => {
     if(x.local){
       const j = x.local, r = j.res;
-      const tag = j.state !== 'done' ? `<span class="bu-tag bu-wait">${j.ocr ? '⏳ 저장 중' : '⏳ 글자 확인 중'}</span>` : r.status === '정상' ? '<span class="bu-tag bu-ok">✔ 완료</span>' : '<span class="bu-tag bu-bad">⚠ 확인 필요</span>';
+      const si = x.srvInfo;
+      const tag = j.state !== 'done' ? `<span class="bu-tag bu-wait">${j.ocr ? (j.mode === 'in' ? '⏳ 사진 보내는 중' : '⏳ 저장 중') : '⏳ 글자 확인 중'}</span>`
+        : j.mode === 'in' ? (si && si.ipDone ? '<span class="bu-tag bu-ok">✔ 노트북 반영</span>' : '<span class="bu-tag bu-wait">📤 보냄 · 노트북 대기</span>')
+        : r.status === '정상' ? '<span class="bu-tag bu-ok">✔ 완료</span>' : '<span class="bu-tag bu-bad">⚠ 확인 필요</span>';
       const o = j.ocr || {};
       const info = r ? `${r.factory ? esc(r.factory) + ' · ' : ''}${r.inDate ? '입고 ' + esc(md(r.inDate)) + ' · ' : ''}${o.date ? '출하 ' + esc(o.date) : ''}` : (j.err ? '⚠ ' + esc(j.err) + ' — 자동으로 다시 보내요' : '');
       return `<div class="bu-row"><img src="${j.thumb}" alt=""><div style="flex:1;min-width:0"><b style="color:var(--text)">${r && r.factory ? esc(r.factory) + ' ' : ''}${esc(j.boxNo || '?')}번</b>${tag}
         <div>${j.items.map(t => esc(t.code) + ' ' + t.qty).join(' / ')}</div><div>${info}${o.ct ? ` · C/T ${esc(o.ct)}${j.boxNo && o.ct === j.boxNo ? ' = QR' : ''}` : ''}</div>
         ${r && r.issues && r.issues.length ? `<div style="color:var(--err);font-weight:800">${r.issues.map(esc).join('<br>')}</div>` : ''}
-        ${r && r.id ? `<a href="#" data-buundo="${esc(r.id)}" style="font-size:12px;color:var(--sub)">잘못 찍음 (취소)</a>` : ''}</div></div>`;
+        ${si && si.ipResult ? `<div style="font-weight:700;color:${/확인|정상/.test(si.ipResult) && !/없|의심|이상/.test(si.ipResult) ? 'var(--ok)' : 'var(--err)'}">${esc(si.ipResult)}</div>` : ''}
+        ${r && r.id && j.mode !== 'in' ? `<a href="#" data-buundo="${esc(r.id)}" style="font-size:12px;color:var(--sub)">잘못 찍음 (취소)</a>` : ''}</div></div>`;
     }
     const r = x.srv;
+    if(buMode === 'in') return `<div class="bu-row"><div style="flex:1;min-width:0"><b style="color:var(--text)">${esc(r.factory)} ${esc(r.boxNo || '?')}번</b>${r.ipDone ? '<span class="bu-tag bu-ok">✔ 노트북 반영</span>' : '<span class="bu-tag bu-wait">노트북 대기</span>'}
+      <div>${esc(r.items || '품목 QR 없음')} · ${esc(r.at)} ${esc(r.who)}</div>${r.ipResult ? `<div style="font-weight:700">${esc(r.ipResult)}</div>` : ''}${/^https?:/.test(r.url) ? `<a href="${esc(r.url)}" target="_blank" rel="noopener" style="font-size:12px">사진 보기</a>` : ''}</div></div>`;
     return `<div class="bu-row"${r.undone ? ' style="opacity:.5"' : ''}><div style="flex:1;min-width:0"><b style="color:var(--text)">${esc(r.factory)} ${esc(r.boxNo)}번</b>${r.undone ? '<span class="bu-tag bu-off">취소됨</span>' : r.status === '정상' ? '<span class="bu-tag bu-ok">✔ 완료</span>' : '<span class="bu-tag bu-bad">⚠ 확인 필요</span>'}
       <div>${esc(r.items)} · ${esc(r.at)} ${esc(r.who)}</div>${r.memo && !r.undone ? `<div style="color:var(--err);font-weight:800">${esc(r.memo).replace(/ · /g, '<br>')}</div>` : ''}
       ${!r.undone ? `<a href="#" data-buundo="${esc(r.id)}" style="font-size:12px;color:var(--sub)">잘못 찍음 (취소)</a>` : ''}</div></div>`;
@@ -1498,7 +1536,8 @@ async function buRender(){
     await buLoadServer(); buRender();
   }));
 }
-$('buOpen').addEventListener('click', buOpenPanel);
+$('buOpen').addEventListener('click', () => buOpenPanel('use'));
+$('ipOpen').addEventListener('click', () => buOpenPanel('in'));
 $('buClose').addEventListener('click', buClosePanel);
 $('buShot').addEventListener('click', buShoot);
 $('buFilter').addEventListener('click', () => { buFilterBad = !buFilterBad; buRender(); });
