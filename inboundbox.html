@@ -33,6 +33,13 @@ button:disabled{opacity:.4;cursor:default}
 .fn{font-size:110pt;font-weight:900;letter-spacing:2mm}
 .rg{font-size:100pt;font-weight:900;margin-top:2mm}.rg small{font-size:60pt;margin:0 3mm}
 .fn.long{font-size:70pt}
+/* 12/03: 같은 공장이라도 출하일자가 다르면 따로 — 큰 글씨 아래 출하일 표시 */
+.dt{font-size:26pt;font-weight:800;margin-top:3mm;letter-spacing:.5mm}
+.dt.multi{background:#111;color:#fff;padding:1.5mm 5mm;border-radius:2mm;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.mdt{font-size:16pt;font-weight:800;margin-top:2mm}.mdt.multi{background:#111;color:#fff;padding:.8mm 3mm;border-radius:1.5mm;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.dense .dt{font-size:20pt;margin-top:2mm}.tight .dt{font-size:16pt;margin-top:1.5mm}.xtight .dt{font-size:12pt;margin-top:1mm}
+.tight .mdt,.xtight .mdt{font-size:11pt;margin-top:1mm}
+.chip b{font-weight:800}.chip .d{margin-left:5px;font-size:12px}.chip.multi{border-color:#c2410c}.chip.multi:not(.on) .d{color:#c2410c;font-weight:800}
 .sub{text-align:center;font-size:9pt;color:#444;margin:3mm 0 4mm}
 table{width:100%;border-collapse:collapse;font-size:8.5pt}
 th{background:#1f2d4d;color:#fff;padding:1.2mm 2mm;font-weight:600;text-align:left;-webkit-print-color-adjust:exact;print-color-adjust:exact}
@@ -83,6 +90,7 @@ tr.sec td{font-size:11.5pt}
     <label>NT 박스수/장 <input type="number" id="ntn" value="8" min="1"></label>
     <label>그 외 박스수/장 <input type="number" id="otn" value="12" min="1"></label>
     <label>합치기 <input type="number" id="mgn" value="4" min="0" style="width:50px">박스 이하인 쪽은 한 장에 모으기 (0 = 안 합침)</label>
+    <label>출하일 구분 <select id="dcol" style="font:inherit;padding:2px 4px"></select></label>
     <button id="all" style="border:1px solid #1f2d4d">전체 선택/해제</button>
   </div>
   <div class="facs" id="facs"></div><div class="warn" id="warn"></div>
@@ -122,6 +130,21 @@ const $=id=>document.getElementById(id);
 const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 let DATA=null, SEL=new Set();
 
+// 12/03: 날짜 칸 → 'YYYY-MM-DD' (엑셀 날짜 숫자 / "2026/11/08 -3" / "2026.11.08" / "20261108" 모두)
+function normDate(v){
+  if(v==null||v==='') return '';
+  if(v instanceof Date&&!isNaN(v)) return v.getFullYear()+'-'+String(v.getMonth()+1).padStart(2,'0')+'-'+String(v.getDate()).padStart(2,'0');
+  if(typeof v==='number'&&v>20000&&v<80000){const d=new Date(Math.round((v-25569)*864e5));return d.getUTCFullYear()+'-'+String(d.getUTCMonth()+1).padStart(2,'0')+'-'+String(d.getUTCDate()).padStart(2,'0');}
+  const t=String(v).trim();
+  let m=t.match(/(\d{4})\s*[.\/\-년]\s*(\d{1,2})\s*[.\/\-월]\s*(\d{1,2})/);
+  if(m) return m[1]+'-'+m[2].padStart(2,'0')+'-'+m[3].padStart(2,'0');
+  m=t.match(/^(20\d{2})(\d{2})(\d{2})/); if(m) return m[1]+'-'+m[2]+'-'+m[3];
+  return '';
+}
+const md=d=>d?(+d.slice(5,7))+'/'+d.slice(8,10):'';
+// 출하일로 쓸 수 있는 칸 후보 (앞에 있을수록 우선): 출하일자 → 선적일 → 일자-No.(발주일) → 납기일자
+const DCOL_PRI=[/출하/,/선적|ship/i,/^일자(-?no)?$/i,/납기/];
+let RAW=null;
 function parse(buf){
   const wb=XLSX.read(buf,{type:'array'});
   const ws=wb.Sheets[wb.SheetNames[0]];
@@ -135,18 +158,41 @@ function parse(buf){
   for(const k in C) if(C[k]<0) throw new Error('필요한 열이 없습니다: '+k);
   const m=String(a[0][0]||'').match(/(\d{4}\/\d{2}\/\d{2})\s*~\s*(\d{4}\/\d{2}\/\d{2})/);
   const period=m?m[1]+' ~ '+m[2]:'';
+  // 날짜가 들어 있는 칸 찾기 (머리글 이름 + 실제로 날짜가 읽히는지)
+  const body=a.slice(h+1).filter(r=>r&&String(r[C.fac]||'').trim()&&isFinite(parseInt(r[C.pack])));
+  const dcols=[];
+  head.forEach((hn,i)=>{
+    const key=hn.replace(/[\s.]/g,'');
+    const pri=DCOL_PRI.findIndex(re=>re.test(key));
+    if(pri<0&&!/일자|일$|date/i.test(key)) return;
+    const ok=body.slice(0,50).filter(r=>normDate(r[i])).length;
+    if(ok) dcols.push({i,name:hn,pri:pri<0?9:pri});
+  });
+  dcols.sort((x,y)=>x.pri-y.pri||x.i-y.i);
+  RAW={head,C,body,period,dcols};
+  return group(dcols.length?dcols[0].i:-1);
+}
+// 공장 + 출하일 묶음으로 나누기 (dc = 날짜 칸 번호, -1이면 공장만)
+function group(dc){
+  const {C,body,period}=RAW;
   const fac=new Map(); let rows=0;
-  for(let i=h+1;i<a.length;i++){
-    const r=a[i]; if(!r) continue;
+  for(const r of body){
     const f=String(r[C.fac]||'').trim(), p=parseInt(r[C.pack]);
-    if(!f||!isFinite(p)) continue;
-    if(!fac.has(f)) fac.set(f,new Map());
-    const pk=fac.get(f); if(!pk.has(p)) pk.set(p,[]);
+    const d=dc>=0?normDate(r[dc]):'';
+    const key=f+'|'+d;
+    if(!fac.has(key)) fac.set(key,{f,d,pk:new Map()});
+    const pk=fac.get(key).pk; if(!pk.has(p)) pk.set(p,[]);
     pk.get(p).push({name:String(r[C.name]||''),spec:String(r[C.spec]||''),qty:Number(r[C.qty])||0});
     rows++;
   }
   if(!rows) throw new Error('데이터 행을 찾지 못했습니다.');
-  return {period,fac,rows};
+  // 같은 공장끼리 붙여서, 출하일 빠른 순
+  const order=[...new Set(body.map(r=>String(r[C.fac]||'').trim()))];
+  const sorted=new Map([...fac.entries()].sort((x,y)=>order.indexOf(x[1].f)-order.indexOf(y[1].f)||(x[1].d<y[1].d?-1:x[1].d>y[1].d?1:0)));
+  // 한 공장에 출하일이 2개 이상이면 multi 표시 (라벨에서 눈에 띄게)
+  const cnt={}; for(const g of sorted.values()) cnt[g.f]=(cnt[g.f]||0)+1;
+  for(const g of sorted.values()) g.multi=cnt[g.f]>1;
+  return {period,fac:sorted,rows,dc};
 }
 
 function isNT(pk,prefix){
@@ -161,9 +207,10 @@ function render(){
   const mgn=Math.max(0,parseInt($('mgn').value,10)||0);
   const warn=[], chunks=[];
   // 공장별로 박스 n개씩 나눈 덩어리 (선택한 공장만)
-  for(const [f,pk] of DATA.fac){
-    if(!SEL.has(f)) continue;
-    const t=isNT(pk,prefix); if(t.mixed) warn.push(f+' (NT와 일반 제품이 섞여 있음 → '+(t.nt?'NT':'일반')+' 기준)');
+  for(const [key,G] of DATA.fac){
+    if(!SEL.has(key)) continue;
+    const f=G.f, pk=G.pk, d=G.d, multi=G.multi;
+    const t=isNT(pk,prefix); if(t.mixed) warn.push(f+(d?' '+md(d):'')+' (NT와 일반 제품이 섞여 있음 → '+(t.nt?'NT':'일반')+' 기준)');
     const n=t.nt?ntn:otn, mx=Math.max(...pk.keys());
     const ranges=[]; for(let s=1;s<=mx;s+=n){const e=Math.min(s+n-1,mx); if([...pk.keys()].some(k=>k>=s&&k<=e)) ranges.push([s,e]);}
     ranges.forEach(([s,e],idx)=>{
@@ -176,12 +223,12 @@ function render(){
           `<td class="c">${esc(i.name)}</td><td>${esc(i.spec)}</td><td class="q">${i.qty.toLocaleString()}</td>`+
           (k?'':`<td class="q" rowspan="${its.length}">${bt.toLocaleString()}</td>`)+'</tr>';});
       }
-      chunks.push({f,s,e,rows,cnt,tot,lines,idx,of:ranges.length,nt:t.nt});
+      chunks.push({f,d,multi,s,e,rows,cnt,tot,lines,idx,of:ranges.length,nt:t.nt});
     });
   }
   const head='<thead><tr><th>박스</th><th>품목명</th><th>규격</th><th>수량</th><th>박스합계</th></tr></thead>';
-  const one=c=>`<section class="page" data-fac="${esc(c.f)}"><div class="big"><div class="fn${c.f.length>4?' long':''}">${esc(c.f)}</div><div class="rg">${c.s}<small>~</small>${c.e}</div></div>`+
-    `<div class="sub">${esc(DATA.period)} &nbsp;|&nbsp; 박스 ${c.cnt}개 &nbsp;|&nbsp; 합계 ${c.tot.toLocaleString()}장 &nbsp;|&nbsp; ${c.idx+1}/${c.of}쪽</div><table>${head}${c.rows}</table></section>`;
+  const one=c=>`<section class="page" data-fac="${esc(c.f)}"><div class="big"><div class="fn${c.f.length>4?' long':''}">${esc(c.f)}</div>${c.d?`<div class="dt${c.multi?' multi':''}">${md(c.d)} 출하</div>`:''}<div class="rg">${c.s}<small>~</small>${c.e}</div></div>`+
+    `<div class="sub">${esc(DATA.period)}${c.d?` &nbsp;|&nbsp; 출하 ${c.d.replace(/-/g,'.')}`:''} &nbsp;|&nbsp; 박스 ${c.cnt}개 &nbsp;|&nbsp; 합계 ${c.tot.toLocaleString()}장 &nbsp;|&nbsp; ${c.idx+1}/${c.of}쪽</div><table>${head}${c.rows}</table></section>`;
   // 박스가 mgn개 이하인 덩어리는 한 장에 모은다 — NT는 NT끼리(박스 ntn개까지), 일반은 일반끼리(박스 otn개까지)
   // (한 장 = 공장 4곳·줄 30줄까지, NT와 일반은 절대 같은 장에 섞지 않음)
   const big=chunks.filter(c=>!(mgn&&c.cnt<=mgn)), small=chunks.filter(c=>mgn&&c.cnt<=mgn);
@@ -201,15 +248,16 @@ function render(){
     gi++;
     const k=gr.list.length;
     html+=`<section class="page"><div class="mbig mb${k}">`+
-      gr.list.map(c=>`<div class="mcell"><div class="mfn${c.f.length>4?' long':''}">${esc(c.f)}</div><div class="mrg">${c.s}<small>~</small>${c.e}</div></div>`).join('')+
-      `</div><div class="sub">${esc(DATA.period)} &nbsp;|&nbsp; 합본 ${gi+1}/${mTotal} · ${gr.nt?'NT':'일반'} · 공장 ${k}곳 &nbsp;|&nbsp; 박스 ${gr.cnt}개 &nbsp;|&nbsp; 합계 ${gr.tot.toLocaleString()}장</div>`+
-      `<table>${head}`+gr.list.map(c=>`<tr class="sec"><td colspan="5">■ ${esc(c.f)} &nbsp; ${c.s}~${c.e} &nbsp;·&nbsp; 박스 ${c.cnt}개 &nbsp;·&nbsp; 합계 ${c.tot.toLocaleString()}장</td></tr>${c.rows}`).join('')+`</table></section>`;
+      gr.list.map(c=>`<div class="mcell"><div class="mfn${c.f.length>4?' long':''}">${esc(c.f)}</div>${c.d?`<div class="mdt${c.multi?' multi':''}">${md(c.d)} 출하</div>`:''}<div class="mrg">${c.s}<small>~</small>${c.e}</div></div>`).join('')+
+      `</div><div class="sub">${esc(DATA.period)} &nbsp;|&nbsp; 합본 ${gi+1}/${mTotal} · ${gr.nt?'NT':'일반'} · 묶음 ${k}개 &nbsp;|&nbsp; 박스 ${gr.cnt}개 &nbsp;|&nbsp; 합계 ${gr.tot.toLocaleString()}장</div>`+
+      `<table>${head}`+gr.list.map(c=>`<tr class="sec"><td colspan="5">■ ${esc(c.f)}${c.d?` (${md(c.d)} 출하)`:''} &nbsp; ${c.s}~${c.e} &nbsp;·&nbsp; 박스 ${c.cnt}개 &nbsp;·&nbsp; 합계 ${c.tot.toLocaleString()}장</td></tr>${c.rows}`).join('')+`</table></section>`;
   });
   $('pages').innerHTML=html;
   const pageCount=$('pages').querySelectorAll('.page').length;
   const merged=groups.filter(x=>x.list.length>1);
   $('warn').textContent=warn.length?'⚠ '+warn.join(' / '):'';
-  $('info').textContent=`${DATA.period}  |  공장 ${SEL.size}/${DATA.fac.size}개  |  총 ${pageCount}쪽`+(merged.length?`  (박스 ${mgn}개 이하 ${merged.reduce((a,x)=>a+x.list.length,0)}쪽 → ${merged.length}장으로 합침)`:'');
+  const nf=new Set([...DATA.fac.values()].map(g=>g.f)).size, nsplit=new Set([...DATA.fac.values()].filter(g=>g.multi).map(g=>g.f)).size;
+  $('info').textContent=`${DATA.period}  |  공장 ${nf}곳 · 묶음 ${SEL.size}/${DATA.fac.size}개`+(nsplit?` (출하일 달라서 나뉜 공장 ${nsplit}곳)`:'')+`  |  총 ${pageCount}쪽`+(merged.length?`  (박스 ${mgn}개 이하 ${merged.reduce((a,x)=>a+x.list.length,0)}쪽 → ${merged.length}장으로 합침)`:'');
   $('print').disabled=!pageCount;
   // 넘치는 쪽은 글씨를 한 단계씩 줄여서 맞춘다 (기본 → dense → tight)
   document.querySelectorAll('.page').forEach(p=>{
@@ -224,10 +272,11 @@ function render(){
 
 function facChips(){
   $('facs').innerHTML='';
-  for(const [f,pk] of DATA.fac){
-    const d=document.createElement('span'); d.className='chip'+(SEL.has(f)?' on':'');
-    const boxes=pk.size; d.innerHTML=esc(f)+`<small>${boxes}박스</small>`;
-    d.onclick=()=>{SEL.has(f)?SEL.delete(f):SEL.add(f);d.classList.toggle('on');render()};
+  for(const [key,G] of DATA.fac){
+    const d=document.createElement('span'); d.className='chip'+(SEL.has(key)?' on':'')+(G.multi?' multi':'');
+    const boxes=G.pk.size; d.innerHTML='<b>'+esc(G.f)+'</b>'+(G.d?`<span class="d">${md(G.d)} 출하</span>`:'')+`<small>${boxes}박스</small>`;
+    d.title=G.d?G.f+' · 출하 '+G.d:G.f;
+    d.onclick=()=>{SEL.has(key)?SEL.delete(key):SEL.add(key);d.classList.toggle('on');render()};
     $('facs').appendChild(d);
   }
 }
@@ -239,12 +288,19 @@ function load(file){
     try{
       DATA=parse(new Uint8Array(e.target.result));
       SEL=new Set(DATA.fac.keys());
+      fillDcol();
       $('drop').style.display='none';$('panel').style.display='block';$('reload').style.display='';
       facChips();render();
     }catch(err){$('msg').textContent=err.message}
   };
   rd.readAsArrayBuffer(file);
 }
+function fillDcol(){
+  const sel=$('dcol');
+  sel.innerHTML=RAW.dcols.map(c=>`<option value="${c.i}">${esc(c.name)}</option>`).join('')+'<option value="-1">안 나눔 (공장별로만)</option>';
+  sel.value=String(DATA.dc);
+}
+$('dcol').onchange=()=>{ if(!RAW) return; DATA=group(+$('dcol').value); SEL=new Set(DATA.fac.keys()); facChips(); render(); };
 const drop=$('drop');
 drop.onclick=()=>$('file').click();
 $('file').onchange=e=>e.target.files[0]&&load(e.target.files[0]);
