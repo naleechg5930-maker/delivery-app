@@ -253,7 +253,33 @@ let boxMode = false;
 let packingListData = []; // [{factory, boxNumber, code, name, size, qty, matched:false}]
 let awaitingItemScanFor = null; // 박스번호 스캔 후, 실제 품목 스캔을 기다리는 후보 배열 (null이면 대기중 아님)
 let currentBoxNumber = null;
-let lockedFactory = null; // 여러 공장 후보 중 하나로 확정되면 저장 (같은 박스의 남은 사이즈들도 이 공장 것만 확인)
+let lockedLot = null; // 여러 후보 중 하나로 확정된 묶음 "공장|출하일" (같은 박스의 남은 사이즈들도 이 묶음 것만 확인)
+/* 12/03: 같은 날 입고라도 같은 공장의 출하일자가 다르면 박스번호가 겹칠 수 있음 (11/08분 1번, 11/15분 1번)
+   → 박스는 "공장 + 출하일 + 박스번호"로 구분한다. 출하일이 없는 자료(공장 패킹리스트)는 공장만으로 구분 */
+function normShip(v){
+  if(v == null || v === '') return '';
+  if(v instanceof Date && !isNaN(v)) return v.getFullYear() + '/' + String(v.getMonth() + 1).padStart(2, '0') + '/' + String(v.getDate()).padStart(2, '0');
+  if(typeof v === 'number' && v > 20000 && v < 80000){ const d = new Date(Math.round((v - 25569) * 864e5)); return d.getUTCFullYear() + '/' + String(d.getUTCMonth() + 1).padStart(2, '0') + '/' + String(d.getUTCDate()).padStart(2, '0'); }
+  const t = String(v).trim();
+  let m = t.match(/(\d{4})\s*[.\/\-년]\s*(\d{1,2})\s*[.\/\-월]\s*(\d{1,2})/);
+  if(m) return m[1] + '/' + m[2].padStart(2, '0') + '/' + m[3].padStart(2, '0');
+  m = t.match(/^(20\d{2})(\d{2})(\d{2})/); if(m) return m[1] + '/' + m[2] + '/' + m[3];
+  return '';
+}
+function shipMD(d){ const m = String(d || '').match(/^(\d{4})\/(\d{2})\/(\d{2})/); return m ? (+m[2]) + '/' + (+m[3]) : ''; }
+function lotOf(p){ return p.factory + '|' + (p.shipDate || ''); }
+let MULTI_SHIP = new Set(); // 출하일이 2개 이상 섞인 공장 → 화면에 "YL 11/08 출하"처럼 날짜를 붙여 보여줌
+function refreshMultiShip(){
+  const m = {};
+  packingListData.forEach(p => { (m[p.factory] = m[p.factory] || new Set()).add(p.shipDate || ''); });
+  MULTI_SHIP = new Set(Object.keys(m).filter(f => m[f].size > 1));
+}
+function lotLabelK(lot){
+  if(!lot) return '';
+  const i = lot.lastIndexOf('|'), f = lot.slice(0, i), d = lot.slice(i + 1);
+  return f + (d && MULTI_SHIP.has(f) ? ` (${shipMD(d)} 출하)` : '');
+}
+function lotLabel(p){ return lotLabelK(lotOf(p)); }
 
 /* ===== 11/12 입고 판정 (클릭 없이 찍기만 해도 자동으로 붙음, 시트저장 때 계산해서 같이 저장) =====
    정상            : 이 박스 후보에 있고 수량도 맞음
@@ -267,15 +293,15 @@ const boxSeenFactory = {};       // "공장|박스번호" → true (박스번호
 const boxSeenNoFactory = {};     // 박스번호 → true (박스번호는 찍었는데 공장을 끝까지 몰랐음)
 function markBoxSeen(){
   if(!currentBoxNumber) return;
-  if(lockedFactory){ boxSeenFactory[lockedFactory + '|' + currentBoxNumber] = true; }
+  if(lockedLot){ boxSeenFactory[lockedLot + '|' + currentBoxNumber] = true; }
   else { boxSeenNoFactory[currentBoxNumber] = true; }
 }
 function computeInboundVerdicts(){
   packingListData.forEach(p => {
     if(p.matched){ p.finalVerdict = p.verdict || ''; p.finalMemo = p.memo || ''; return; }
-    const moved = inboundExtras.find(x => x.otherKey === p.factory + '|' + p.boxNumber + '|' + p.code.toUpperCase());
-    if(moved){ p.finalVerdict = '박스 의심'; p.finalMemo = `${moved.factory ? moved.factory + ' ' : ''}${moved.boxNumber}번 박스에서 이 품목이 찍힘`; return; }
-    if(boxSeenFactory[p.factory + '|' + p.boxNumber]){ p.finalVerdict = '바코드 훼손 의심'; p.finalMemo = '박스번호는 찍었는데 품목 바코드를 못 찍음'; }
+    const moved = inboundExtras.find(x => x.otherKey === lotOf(p) + '|' + p.boxNumber + '|' + p.code.toUpperCase());
+    if(moved){ p.finalVerdict = '박스 의심'; p.finalMemo = `${moved.factory ? (moved.label || moved.factory) + ' ' : ''}${moved.boxNumber}번 박스에서 이 품목이 찍힘`; return; }
+    if(boxSeenFactory[lotOf(p) + '|' + p.boxNumber]){ p.finalVerdict = '바코드 훼손 의심'; p.finalMemo = '박스번호는 찍었는데 품목 바코드를 못 찍음'; }
     else if(boxSeenNoFactory[p.boxNumber]){ p.finalVerdict = '미스캔'; p.finalMemo = '번호는 찍힘 (공장 미확인)'; }
     else { p.finalVerdict = '미스캔'; p.finalMemo = '훼손 또는 미도착'; }
   });
@@ -293,15 +319,15 @@ function factoryMatchesHint(factory, hint){
 }
 function pickFactory(f){
   if(!awaitingItemScanFor) return;
-  const narrowed = awaitingItemScanFor.filter(c => c.factory === f);
+  const narrowed = awaitingItemScanFor.filter(c => lotOf(c) === f);
   if(!narrowed.length) return;
-  lockedFactory = f;
+  lockedLot = f;
   awaitingItemScanFor = narrowed;
   delete boxSeenNoFactory[currentBoxNumber];
   markBoxSeen();
   document.getElementById('boxCandidateArea').style.display = 'none';
   const sizeList = narrowed.map(c => `${c.name}/${c.size}(${c.qty}개)`).join(', ');
-  showBanner('idle', `${currentBoxNumber}번 박스 · ${f}`, `${sizeList} — 바코드를 스캔해주세요`, '📦');
+  showBanner('idle', `${currentBoxNumber}번 박스 · ${lotLabelK(f)}`, `${sizeList} — 바코드를 스캔해주세요`, '📦');
   focusInput();
 }
 
@@ -591,7 +617,7 @@ function handleSingleRaw(raw){
     if(awaitingItemScanFor && looksLikeBoxNumber){
       awaitingItemScanFor = null;
       currentBoxNumber = null;
-      lockedFactory = null;
+      lockedLot = null;
       handleBoxNumberScan(raw);
     } else if(awaitingItemScanFor){
       handleItemScanForBox(raw);
@@ -644,7 +670,7 @@ scanInput.addEventListener('input', ()=>{
 let ipApplied = {}, ipDate = '', ipBusy = false, ipCount = 0;
 function ipLoadApplied(d){ ipDate = d; try{ ipApplied = JSON.parse(localStorage.getItem('ipApplied_' + d) || '{}'); }catch(e){ ipApplied = {}; } }
 function ipSaveApplied(){ try{ localStorage.setItem('ipApplied_' + ipDate, JSON.stringify(ipApplied)); }catch(e){} }
-function ipResetBoxState(){ awaitingItemScanFor = null; currentBoxNumber = null; lockedFactory = null; try{ document.getElementById('boxCandidateArea').style.display = 'none'; }catch(e){} }
+function ipResetBoxState(){ awaitingItemScanFor = null; currentBoxNumber = null; lockedLot = null; try{ document.getElementById('boxCandidateArea').style.display = 'none'; }catch(e){} }
 function ipApply(ph){
   const boxNo = String(ph.boxNo || '').replace(/\D/g, '');
   const timeStr = new Date().toLocaleTimeString('ko-KR', {hour12:false});
@@ -654,22 +680,25 @@ function ipApply(ph){
   const fac = ph.factory ? facs.find(f => f === String(ph.factory).toUpperCase()) : '';
   let cands = packingListData.filter(p => p.boxNumber === boxNo && (!fac || String(p.factory).toUpperCase() === fac));
   if(!cands.length) cands = packingListData.filter(p => p.boxNumber === boxNo);
+  // 12/03: 사진 라벨에서 출하일을 읽었으면 그 출하분으로 좁힘 (같은 공장 출하일 다른 박스 구분)
+  const phShip = normShip(ph.ship);
+  if(phShip && cands.some(p => p.shipDate === phShip && !p.matched)) cands = cands.filter(p => p.shipDate === phShip);
   if(!cands.length) return { ok: false, keep: true, msg: `${boxNo}번 — 이 노트북 패킹리스트에 없음` };
   if(cands.every(p => p.matched)) return { ok: true, msg: `${fac || cands[0].factory} ${boxNo}번 — 이미 체크된 박스` };
   const before = new Set(packingListData.filter(p => p.matched));
   const extrasBefore = inboundExtras.length;
   ipResetBoxState();
   const prevSound = soundOn;
-  handleBoxNumberScan(fac ? fac + '-' + boxNo : boxNo);
+  handleBoxNumberScan(fac ? fac + '-' + boxNo : boxNo, phShip && cands.some(p => p.shipDate === phShip) ? phShip : '');
   if(ph.items && ph.items.length){
     if(awaitingItemScanFor) handleItemScanForBox(ph.items.map(i => i.code + i.qty).join(''));
-  } else if(awaitingItemScanFor && lockedFactory){
+  } else if(awaitingItemScanFor && lockedLot){
     // 품목 QR까지 망가진 마대: 사진을 증거로 이 박스 전체를 체크
-    awaitingItemScanFor.filter(c => c.factory === lockedFactory && !c.matched).forEach(c => { c.matched = true; c.matchedAt = Date.now(); c.scanQty = c.qty; okCount += c.qty; });
-    addLog(timeStr, boxNo, true, `${lockedFactory} ${boxNo}번 — 품목 QR 없이 사진으로 확인`);
+    awaitingItemScanFor.filter(c => lotOf(c) === lockedLot && !c.matched).forEach(c => { c.matched = true; c.matchedAt = Date.now(); c.scanQty = c.qty; okCount += c.qty; });
+    addLog(timeStr, boxNo, true, `${lotLabelK(lockedLot)} ${boxNo}번 — 품목 QR 없이 사진으로 확인`);
     renderBoxItemsTable(); updateMiniStats();
   } else if(awaitingItemScanFor){
-    const r = { ok: false, keep: true, msg: `${boxNo}번 — 같은 번호 공장이 여러 곳이라 노트북에서 공장 확인 필요 (품목 QR 없음)` };
+    const r = { ok: false, keep: true, msg: `${boxNo}번 — 같은 번호 박스가 여러 곳(공장/출하일)이라 노트북에서 확인 필요 (품목 QR 없음)` };
     return r; // 공장 버튼이 떠 있는 상태로 둠 → 사람이 고르고 처리
   }
   soundOn = prevSound;
@@ -677,7 +706,7 @@ function ipApply(ph){
   const link = /^https?:/.test(ph.url || '') ? ' ' + ph.url : '';
   newly.forEach(p => { p.photo = ph.url || ''; p.memo = (p.memo ? p.memo + ' · ' : '') + '📷 휴대폰 사진' + link; });
   inboundExtras.slice(extrasBefore).forEach(x => { x.memo = (x.memo ? x.memo + ' · ' : '') + '📷 휴대폰 사진' + link; });
-  const f2 = newly[0] ? newly[0].factory : (fac || '');
+  const f2 = newly[0] ? lotLabel(newly[0]) : (fac || '');
   ipResetBoxState();
   renderBoxItemsTable(); updateMiniStats();
   if(newly.length){
@@ -769,6 +798,16 @@ document.getElementById('fileInput').addEventListener('change', function(e){
       const wb = XLSX.read(data, {type:'array'});
       const sheet = wb.Sheets[wb.SheetNames[0]];
       const rows = XLSX.utils.sheet_to_json(sheet, {header:1, defval:''});
+
+      // 12/03: 이카운트 "발주서현황" 엑셀(패킹넘버·적요 열이 있음)이면 붙여넣기와 똑같이 박스 단위로 읽고 시트에도 저장
+      const hasPackingCols = rows.slice(0, 15).some(r => { const h = r.map(v => String(v).replace(/\s/g, '')); return h.includes('패킹넘버') && h.includes('적요') && h.includes('품목코드'); });
+      if(hasPackingCols){
+        const txtRows = XLSX.utils.sheet_to_json(sheet, {header:1, defval:'', raw:false});
+        const text = txtRows.map(r => r.map(v => String(v == null ? '' : v).replace(/[\t\r\n]+/g, ' ')).join('\t')).join('\n');
+        loadOrderStatusList(text, '엑셀 업로드');
+        e.target.value = '';
+        return;
+      }
 
       let supplier = '', docKey = '';
       for(let r=0; r<Math.min(rows.length, 10); r++){
@@ -936,13 +975,15 @@ document.getElementById('packingFileInput').addEventListener('change', function(
 
       packingListData = parsed;
       const factoryCount = new Set(parsed.map(p=>p.factory)).size;
-      const boxCount = new Set(parsed.map(p => p.factory + '|' + p.boxNumber)).size;
+      const boxCount = new Set(parsed.map(p => lotOf(p) + '|' + p.boxNumber)).size;
       const statusMsg = `✅ ${factoryCount}개 공장, 박스(카턴) ${boxCount}개 · 품목 ${parsed.length}건 불러옴` +
         (skippedHiddenCount > 0 ? ` · 숨겨진 시트 ${skippedHiddenCount}개는 건너뜀` : '') +
         (unmatchedCount > 0 ? ` (⚠️ 품목코드 매칭 실패 ${unmatchedCount}건 - 무시됨)` : '');
       activatePackingListData(statusMsg);
+      autoSaveInboundRecords(parsed); // 12/03: 업로드로 불러와도 시트에 자동 저장
 
       focusInput();
+      e.target.value = '';
     }catch(err){
       alert('패킹리스트를 읽는 중 오류가 발생했습니다: ' + err.message);
     }
@@ -953,6 +994,8 @@ document.getElementById('packingFileInput').addEventListener('change', function(
 // 업로드/붙여넣기로 packingListData가 채워진 다음 공통으로 처리하는 부분
 // (박스모드 자동 켜기, 화면 갱신, 알림창 표시)
 function activatePackingListData(statusMsg){
+  refreshMultiShip();
+  if(MULTI_SHIP.size) statusMsg += ` · 출하일이 다른 같은 공장(${[...MULTI_SHIP].join(', ')})은 출하분별로 따로 구분`;
   document.getElementById('packingListStatus').textContent = statusMsg;
 
   boxMode = true;
@@ -989,6 +1032,7 @@ document.getElementById('saveStatusToSheetBtn').addEventListener('click', async 
         type:'updateInboundStatus',
         records: (computeInboundVerdicts(), packingListData.map(p => ({
           factory: p.factory, boxNumber: p.boxNumber, code: p.code, matched: !!p.matched,
+          shipDate: p.shipDate || '', dueDate: p.dueDate || '', factoryLabel: lotLabel(p),
           name: p.name, size: p.size, qty: p.qty, scanQty: p.matched ? (p.scanQty || p.qty) : 0,
           verdict: p.finalVerdict || '', memo: p.finalMemo || '',
         }))),
@@ -1001,7 +1045,8 @@ document.getElementById('saveStatusToSheetBtn').addEventListener('click', async 
       packingListData.forEach(p => { if(p.finalVerdict) vc[p.finalVerdict] = (vc[p.finalVerdict] || 0) + 1; });
       inboundExtras.forEach(x => { vc[x.verdict] = (vc[x.verdict] || 0) + 1; });
       const vtxt = Object.keys(vc).map(k => `${k} ${vc[k]}`).join(' · ');
-      alert(`시트 저장 완료: ${data.updatedCount}건 업데이트, 그 중 ${data.stillWaitingCount}건 아직 대기중(빨간줄 표시)` + (vtxt ? `\n\n판정: ${vtxt}\n(루나앤솔입고 "입고판정" 탭에서 확인)` : ''));
+      alert(`시트 저장 완료: ${data.updatedCount}건 업데이트, 그 중 ${data.stillWaitingCount}건 아직 대기중(빨간줄 표시)` +
+        (data.addedCount ? `\n(시트에 없던 ${data.addedCount}줄은 새로 추가함)` : '') + (vtxt ? `\n\n판정: ${vtxt}\n(루나앤솔입고 "입고판정" 탭에서 확인)` : ''));
     } else {
       alert('시트 저장 실패: ' + (data.error || '알 수 없는 오류'));
     }
@@ -1067,14 +1112,16 @@ function parsePastedOrderStatusText(rawText){
   }
 
   const headerCols = splitPastedColumns(rawLines[headerIdx]).map(c => c.trim());
-  const idxCode = headerCols.indexOf('품목코드');
-  const idxName = headerCols.indexOf('품목명');
-  const idxSpec = headerCols.indexOf('규격');
-  const idxBox = headerCols.indexOf('패킹넘버');
-  const idxQty = headerCols.indexOf('수량');
-  const idxFactory = headerCols.indexOf('적요');
-  const idxDocKey = headerCols.indexOf('일자-No.'); // 출하일자는 이 열의 날짜 부분에서 뽑음
-  const idxDueDate = headerCols.indexOf('품목별납기일자'); // 입고일
+  const hcol = name => headerCols.findIndex(c => c.replace(/[\s.]/g, '') === name);
+  const idxCode = hcol('품목코드');
+  const idxName = hcol('품목명');
+  const idxSpec = hcol('규격');
+  const idxBox = hcol('패킹넘버');
+  const idxQty = hcol('수량');
+  const idxFactory = hcol('적요');
+  const idxShipCol = headerCols.findIndex(c => /출하일/.test(c)); // 12/03: '출하일자' 열이 따로 있으면 그걸 우선
+  const idxDocKey = idxShipCol !== -1 ? idxShipCol : hcol('일자-No'); // 없으면 출하일자는 일자-No.의 날짜 부분에서 뽑음
+  const idxDueDate = hcol('품목별납기일자'); // 입고일
 
   if([idxCode, idxBox, idxQty, idxFactory].some(i => i === -1)){
     return { list: [], error: '필요한 열(품목코드/패킹넘버/수량/적요) 중 일부를 헤더에서 찾지 못했습니다.' };
@@ -1093,8 +1140,7 @@ function parsePastedOrderStatusText(rawText){
     const size = idxSpec !== -1 ? (cols[idxSpec] || '').trim() : '';
     // "2026/09/05 -1" 같은 값에서 날짜 부분만("2026/09/05") 뽑아 출하일자로 쓴다
     const rawDocKey = idxDocKey !== -1 ? (cols[idxDocKey] || '').trim() : '';
-    const shipDateMatch = rawDocKey.match(/^(\d{4}\/\d{2}\/\d{2})/);
-    const shipDate = shipDateMatch ? shipDateMatch[1] : '';
+    const shipDate = normShip(rawDocKey); // 12/03: 2026/11/08, 2026-11-08, 2026.11.08 모두 → 2026/11/08
     const dueDate = idxDueDate !== -1 ? (cols[idxDueDate] || '').trim() : '';
 
     if(!code || !boxNumber || !qty || isNaN(qty) || qty <= 0 || !factory) continue;
@@ -1112,40 +1158,57 @@ document.getElementById('pasteLoadBtn').addEventListener('click', ()=>{
     alert('먼저 표 내용을 붙여넣어주세요.');
     return;
   }
+  if(loadOrderStatusList(rawText, '붙여넣기')) document.getElementById('pasteOverlay').classList.remove('show');
+});
+
+// 12/03: 발주서현황 (붙여넣기 / 엑셀 업로드 공통) → 박스 단위 검수 + 시트 자동 저장
+function loadOrderStatusList(rawText, how){
   const { list, error } = parsePastedOrderStatusText(rawText);
   if(error){
-    alert('붙여넣은 내용을 읽는 중 문제가 발생했습니다: ' + error);
-    return;
+    alert('발주서현황을 읽는 중 문제가 발생했습니다: ' + error);
+    return false;
   }
   if(list.length === 0){
     alert('유효한 박스 데이터를 하나도 찾지 못했습니다. 표 형식을 확인해주세요.');
-    return;
+    return false;
   }
-
   packingListData = list;
   const factoryCount = new Set(list.map(p => p.factory)).size;
-  const boxCount = new Set(list.map(p => p.factory + '|' + p.boxNumber)).size;
-  const statusMsg = `✅ (붙여넣기) ${factoryCount}개 공장, 박스(카턴) ${boxCount}개 · 품목 ${list.length}건 불러옴`;
+  const boxCount = new Set(list.map(p => lotOf(p) + '|' + p.boxNumber)).size;
+  const statusMsg = `✅ (${how}) ${factoryCount}개 공장, 박스(카턴) ${boxCount}개 · 품목 ${list.length}건 불러옴`;
   document.getElementById('pasteOverlay').classList.remove('show');
   activatePackingListData(statusMsg);
   focusInput();
+  // 화면에서 뽑아낸 정보를 "루나앤솔입고" 시트에도 자동으로 저장한다 (오늘 날짜 탭에 쌓임, 이미 있는 줄은 서버가 건너뜀)
+  autoSaveInboundRecords(list);
+  return true;
+}
 
-  // 화면에서 뽑아낸 정보를 "루나앤솔입고" 시트에도 자동으로 저장한다 (오늘 날짜 탭에 쌓임)
-  if(gasWebhookUrl){
-    fetch(gasWebhookUrl, {
-      method:'POST',
-      body: JSON.stringify({
-        type:'saveInboundRecords',
-        records: list.map(item => ({
-          shipDate: item.shipDate, dueDate: item.dueDate, factory: item.factory,
-          boxNumber: item.boxNumber, code: item.code, name: item.name, size: item.size, qty: item.qty,
-        })),
-      }),
-    }).then(r => r.json()).then(res => {
-      if(!res.ok) alert('⚠️ 시트에 자동 저장하는 중 오류가 발생했습니다: ' + res.error);
-    }).catch(err => alert('⚠️ 시트 저장 요청 자체가 실패했습니다: ' + err));
+// 12/03: 불러온 목록을 시트(오늘 날짜 탭 + 박스목록)에 저장. 결과는 위쪽 상태줄에 표시
+function autoSaveInboundRecords(list){
+  const st = document.getElementById('packingListStatus');
+  const base = st.textContent.replace(/ · (💾|⚠).*$/, '');
+  if(!gasWebhookUrl){
+    st.textContent = base + ' · ⚠ 시트 연동 주소가 없어 시트에 저장 안 됨 (⚙️에서 주소 설정 후 💾 시트저장)';
+    alert('⚠️ 구글시트 연동 주소가 없어서 시트에 저장되지 않았습니다.\n오른쪽 위 ⚙️ 에서 주소를 넣은 뒤 💾 시트저장을 눌러주세요.');
+    return;
   }
-});
+  st.textContent = base + ' · 💾 시트 저장 중...';
+  fetch(gasWebhookUrl, {
+    method:'POST',
+    body: JSON.stringify({
+      type:'saveInboundRecords',
+      records: list.map(item => ({
+        shipDate: item.shipDate || '', dueDate: item.dueDate || '', factory: item.factory,
+        boxNumber: item.boxNumber, code: item.code, name: item.name, size: item.size, qty: item.qty,
+      })),
+    }),
+  }).then(r => r.json()).then(res => {
+    if(!res.ok){ st.textContent = base + ' · ⚠ 시트 저장 실패'; alert('⚠️ 시트에 자동 저장하는 중 오류가 발생했습니다: ' + res.error); return; }
+    const skip = res.skippedCount ? ` · 이미 있던 ${res.skippedCount}줄은 건너뜀` : '';
+    st.textContent = base + ` · 💾 시트 저장됨 (${res.date || '오늘'} 탭 ${res.savedCount}줄${skip})`;
+  }).catch(err => { st.textContent = base + ' · ⚠ 시트 저장 요청 실패'; alert('⚠️ 시트 저장 요청 자체가 실패했습니다: ' + err); });
+}
 
 
 /* ===================== 박스 단위 검수 모드 ===================== */
@@ -1155,7 +1218,7 @@ document.getElementById('boxModeToggle').addEventListener('click', function(){
   document.getElementById('boxModePanel').style.display = boxMode ? 'flex' : 'none';
   awaitingItemScanFor = null;
   currentBoxNumber = null;
-  lockedFactory = null;
+  lockedLot = null;
   document.getElementById('boxCandidateArea').style.display = 'none';
   scanInput.placeholder = boxMode ? '박스에 붙은 패킹번호를 스캔하세요' : '여기를 클릭 후 바코드를 스캔하세요';
   showBanner('idle', boxMode ? '패킹번호 스캔 대기중' : '스캔 대기중', '', '📦');
@@ -1180,26 +1243,26 @@ function renderBoxItemsTable(){
 
   // 같은 공장+품번+사이즈 중 하나도 안 찍힌 묶음은 (바코드 불량 등 의심) 빨간색으로 표시하던 규칙은 그대로 유지
   const groupDone = {};
-  packingListData.forEach(p => { const k = `${p.factory}|${p.code}|${p.size}`; groupDone[k] = (groupDone[k] || 0) + (p.matched ? 1 : 0); });
+  packingListData.forEach(p => { const k = `${lotOf(p)}|${p.code}|${p.size}`; groupDone[k] = (groupDone[k] || 0) + (p.matched ? 1 : 0); });
 
   const rowOf = p => {
-    const none = !p.matched && !groupDone[`${p.factory}|${p.code}|${p.size}`];
+    const none = !p.matched && !groupDone[`${lotOf(p)}|${p.code}|${p.size}`];
     const rowStyle = none ? ' style="background:#FEE2E2; color:#991B1B; font-weight:700;"' : '';
     const badge = (p.matched ? '<span class="badge done">완료</span>' : '<span class="badge wait">대기</span>') + (p.verdict ? ' ' + verdictBadge(p.verdict) : '');
-    return `<tr${rowStyle}><td>${escapeHtml(p.code)}</td><td>${escapeHtml(p.name)}</td><td>${escapeHtml(p.size)}</td><td>${escapeHtml(p.factory)}</td><td>${escapeHtml(p.boxNumber)}번 (${p.qty}개)</td><td>${badge}</td></tr>`;
+    return `<tr${rowStyle}><td>${escapeHtml(p.code)}</td><td>${escapeHtml(p.name)}</td><td>${escapeHtml(p.size)}</td><td>${escapeHtml(lotLabel(p))}</td><td>${escapeHtml(p.boxNumber)}번 (${p.qty}개)</td><td>${badge}</td></tr>`;
   };
   const waiting = packingListData.filter(p => !p.matched);
   const done = packingListData.filter(p => p.matched).sort((x, y) => (y.matchedAt || 0) - (x.matchedAt || 0)); // 방금 찍은 박스가 맨 위
 
   waitTbody.innerHTML = waiting.map(rowOf).join('');
   const extraRows = inboundExtras.slice().reverse().map(x =>
-    `<tr style="background:#FEF2F2"><td>${escapeHtml(x.code)}</td><td>${escapeHtml(x.memo)}</td><td></td><td>${escapeHtml(x.factory || '-')}</td><td>${escapeHtml(x.boxNumber)}번 (스캔 ${x.qty}개)</td><td>${verdictBadge(x.verdict)}</td></tr>`).join('');
+    `<tr style="background:#FEF2F2"><td>${escapeHtml(x.code)}</td><td>${escapeHtml(x.memo)}</td><td></td><td>${escapeHtml(x.label || x.factory || '-')}</td><td>${escapeHtml(x.boxNumber)}번 (스캔 ${x.qty}개)</td><td>${verdictBadge(x.verdict)}</td></tr>`).join('');
   doneTbody.innerHTML = extraRows + done.map(rowOf).join('');
   document.getElementById('waitCount').textContent = waiting.length + '박스';
   document.getElementById('doneTableCount').textContent = done.length + '박스';
 }
 
-function handleBoxNumberScan(boxNumberRaw){
+function handleBoxNumberScan(boxNumberRaw, shipHint){
   // 스캐너에서 가끔 "12(>?" 처럼 숫자 외에 이상한 문자가 같이 찍히는 경우가 있어서,
   // 숫자만 뽑아내서 박스번호로 사용한다.
   const digitsOnly = String(boxNumberRaw).replace(/\D/g, '');
@@ -1209,6 +1272,7 @@ function handleBoxNumberScan(boxNumberRaw){
   if(hintM && candidates.some(c => factoryMatchesHint(c.factory, hintM[1]))){
     candidates = candidates.filter(c => factoryMatchesHint(c.factory, hintM[1])); // 11/12: YL-268 → YL 공장 268번만
   }
+  if(shipHint && candidates.some(c => c.shipDate === shipHint)) candidates = candidates.filter(c => c.shipDate === shipHint); // 12/03: 사진 라벨 출하일
   const timeStr = new Date().toLocaleTimeString('ko-KR', {hour12:false});
 
   if(candidates.length === 0){
@@ -1224,28 +1288,30 @@ function handleBoxNumberScan(boxNumberRaw){
   currentBoxNumber = boxNumber;
   awaitingItemScanFor = candidates;
 
-  const factories = [...new Set(candidates.map(c => c.factory))];
+  // 12/03: 공장이 같아도 출하일이 다르면 다른 박스 → "공장|출하일" 묶음으로 나눠서 본다
+  const factories = [...new Set(candidates.map(c => lotOf(c)))];
   if(factories.length === 1){
-    // 공장이 이미 하나로 확정됨 (그 공장에 이 박스번호로 여러 사이즈가 있을 수도 있음 - 합본 박스)
-    lockedFactory = factories[0];
+    // 묶음이 하나로 확정됨 (그 묶음에 이 박스번호로 여러 사이즈가 있을 수도 있음 - 합본 박스)
+    lockedLot = factories[0];
     document.getElementById('boxCandidateArea').style.display = 'none';
     const sizeList = candidates.map(c => `${c.name}/${c.size}(${c.qty}개)`).join(', ');
-    showBanner('idle', `${boxNumber}번 박스 확인됨 (${lockedFactory})`, `${sizeList} — 바코드를 스캔해주세요 (${candidates.length}개 필요)`, '📦');
-    addLog(timeStr, boxNumber, true, `${lockedFactory} 확정, 사이즈 ${candidates.length}개 스캔 대기`);
+    showBanner('idle', `${boxNumber}번 박스 확인됨 (${lotLabelK(lockedLot)})`, `${sizeList} — 바코드를 스캔해주세요 (${candidates.length}개 필요)`, '📦');
+    addLog(timeStr, boxNumber, true, `${lotLabelK(lockedLot)} 확정, 사이즈 ${candidates.length}개 스캔 대기`);
     markBoxSeen();
     playOkSound();
     speakKorean(`${boxNumber}번 박스`);
   } else {
-    lockedFactory = null;
-    showBanner('idle', `${boxNumber}번 박스 — 공장 후보 ${factories.length}곳`, '실제 품목을 스캔하면 자동으로 공장이 구분됩니다', '📦');
+    lockedLot = null;
+    const sameFac = new Set(factories.map(l => l.slice(0, l.lastIndexOf('|')))).size === 1;
+    showBanner('idle', `${boxNumber}번 박스 — ${sameFac ? '출하일' : '공장'} 후보 ${factories.length}곳`, `실제 품목을 스캔하면 자동으로 ${sameFac ? '출하분' : '공장'}이 구분됩니다`, '📦');
     const area = document.getElementById('boxCandidateArea');
     area.style.display = 'flex';
     // 11/12: 공장 버튼은 눌러도 되고 안 눌러도 됨 — 바코드를 찍으면 자동으로 공장이 정해짐
-    area.innerHTML = '<label>공장 (선택)</label>' + factories.map(f => `<button class="fac-chip" type="button" data-fac="${escapeHtml(f)}">${escapeHtml(f)}</button>`).join('') +
+    area.innerHTML = `<label>${sameFac ? '출하일' : '공장'} (선택)</label>` + factories.map(f => `<button class="fac-chip" type="button" data-fac="${escapeHtml(f)}">${escapeHtml(lotLabelK(f) || f.replace(/\|$/, ''))}</button>`).join('') +
       '<span class="status-span">바코드를 찍으면 자동으로 정해져요</span>';
     area.querySelectorAll('.fac-chip').forEach(b => b.addEventListener('click', () => pickFactory(b.getAttribute('data-fac'))));
     markBoxSeen();
-    addLog(timeStr, boxNumber, true, `${factories.length}개 공장에 같은 번호 존재 - 품목 스캔으로 구분 예정`);
+    addLog(timeStr, boxNumber, true, `${factories.length}곳(${factories.map(lotLabelK).join(', ')})에 같은 번호 존재 - 품목 스캔으로 구분 예정`);
     playOkSound();
     speakKorean(`${boxNumber}번 박스`);
   }
@@ -1270,18 +1336,19 @@ function handleItemScanForBox(rawCode){
 
   parts.forEach(part => {
     // 공장이 아직 안 정해졌으면 전체 후보에서, 정해졌으면 그 공장 것만 대상으로 찾는다
-    const pool = lockedFactory ? awaitingItemScanFor.filter(c => c.factory === lockedFactory) : awaitingItemScanFor;
+    const pool = (lockedLot ? awaitingItemScanFor.filter(c => lotOf(c) === lockedLot) : awaitingItemScanFor.slice()).sort((a, b) => String(a.shipDate || '').localeCompare(String(b.shipDate || ''))); // 같은 품번이 두 출하분에 다 있으면 출하일 빠른 쪽부터
     const matchedCandidate = pool.find(c => c.code.toUpperCase() === part.code && !c.matched);
 
     if(!matchedCandidate){
       // 11/12: 이 박스 후보에 없음 → 다른 박스에 있으면 "박스 의심", 어디에도 없으면 "오입고 의심" (자동 기록, 클릭 필요 없음)
-      const elsewhere = packingListData.find(c => c.code.toUpperCase() === part.code && !(c.boxNumber === currentBoxNumber && (!lockedFactory || c.factory === lockedFactory)));
+      const elsewhere = packingListData.find(c => c.code.toUpperCase() === part.code && !(c.boxNumber === currentBoxNumber && (!lockedLot || lotOf(c) === lockedLot)));
       const verdict = elsewhere ? '박스 의심' : '오입고 의심';
-      const memo = elsewhere ? `${elsewhere.factory} ${elsewhere.boxNumber}번 박스 품목` : '패킹리스트에 없는 품번';
-      if(!inboundExtras.some(x => x.boxNumber === currentBoxNumber && x.code === part.code && x.factory === (lockedFactory || ''))){
+      const memo = elsewhere ? `${lotLabel(elsewhere)} ${elsewhere.boxNumber}번 박스 품목` : '패킹리스트에 없는 품번';
+      if(!inboundExtras.some(x => x.boxNumber === currentBoxNumber && x.code === part.code && (x.lot || '') === (lockedLot || ''))){
+        const lf = lockedLot ? lockedLot.slice(0, lockedLot.lastIndexOf('|')) : '', ld = lockedLot ? lockedLot.slice(lockedLot.lastIndexOf('|') + 1) : '';
         const hhmm = new Date().toTimeString().slice(0, 8);
-        inboundExtras.push({ time: hhmm, factory: lockedFactory || '', boxNumber: currentBoxNumber, code: part.code, qty: part.qty, verdict, memo,
-                             otherKey: elsewhere ? elsewhere.factory + '|' + elsewhere.boxNumber + '|' + elsewhere.code.toUpperCase() : '' });
+        inboundExtras.push({ time: hhmm, factory: lf, shipDate: ld, lot: lockedLot || '', label: lotLabelK(lockedLot), boxNumber: currentBoxNumber, code: part.code, qty: part.qty, verdict, memo,
+                             otherKey: elsewhere ? lotOf(elsewhere) + '|' + elsewhere.boxNumber + '|' + elsewhere.code.toUpperCase() : '' });
       }
       failedParts.push(`${part.code}(${part.qty}개) ${verdict}${elsewhere ? ' — ' + memo : ''}`);
       addLog(timeStr, part.code, false, `${currentBoxNumber}번 박스 · ${verdict} (${memo})`);
@@ -1303,11 +1370,11 @@ function handleItemScanForBox(rawCode){
     matchedCandidate.matchedAt = Date.now(); // 10/29: 완료 표에서 방금 찍은 박스를 맨 위로
     okCount += part.qty;
     if(!matchedCandidate.verdict) matchedNames.push(`${matchedCandidate.name}/${matchedCandidate.size}`);
-    addLog(timeStr, part.code, true, `${matchedCandidate.factory} ${currentBoxNumber}번 박스 - ${matchedCandidate.size} 확인됨`);
+    addLog(timeStr, part.code, true, `${lotLabel(matchedCandidate)} ${currentBoxNumber}번 박스 - ${matchedCandidate.size} 확인됨`);
 
     // 이 스캔으로 공장이 처음 확정된 거면(합본 후보가 여러 공장이었던 경우) 잠가둔다
-    if(!lockedFactory){
-      lockedFactory = matchedCandidate.factory;
+    if(!lockedLot){
+      lockedLot = lotOf(matchedCandidate);
       document.getElementById('boxCandidateArea').style.display = 'none';
       delete boxSeenNoFactory[currentBoxNumber];
       markBoxSeen();
@@ -1325,16 +1392,16 @@ function handleItemScanForBox(rawCode){
   updateMiniStats();
 
   // 같은 박스(같은 공장+박스번호)에 아직 안 끝난 사이즈가 남았는지 확인 (합본 박스 지원)
-  const stillRemaining = lockedFactory ? packingListData.filter(p =>
-    p.factory === lockedFactory && p.boxNumber === currentBoxNumber && !p.matched
+  const stillRemaining = lockedLot ? packingListData.filter(p =>
+    lotOf(p) === lockedLot && p.boxNumber === currentBoxNumber && !p.matched
   ) : [];
 
   if(failedParts.length > 0){
     // 11/12: 판정은 자동으로 기록됨 — 화면만 알려주고 계속 찍으면 됨
     showBanner('err', '확인 필요 (자동 기록됨)', failedParts.join(' / ') + (stillRemaining.length ? ` · 이 박스 ${stillRemaining.length}개 더 남음` : ''), '⚠️');
     if(stillRemaining.length) awaitingItemScanFor = stillRemaining;
-    else if(lockedFactory && !packingListData.some(p => p.factory === lockedFactory && p.boxNumber === currentBoxNumber && !p.matched)){
-      awaitingItemScanFor = null; currentBoxNumber = null; lockedFactory = null;
+    else if(lockedLot && !packingListData.some(p => lotOf(p) === lockedLot && p.boxNumber === currentBoxNumber && !p.matched)){
+      awaitingItemScanFor = null; currentBoxNumber = null; lockedLot = null;
     }
   } else if(stillRemaining.length > 0){
     // 아직 이 박스에 스캔해야 할 사이즈가 더 있음 - 박스번호 다시 안 찍고 바로 이어서 스캔
@@ -1342,10 +1409,10 @@ function handleItemScanForBox(rawCode){
     const sizeList = stillRemaining.map(c => `${c.name}/${c.size}(${c.qty}개)`).join(', ');
     showBanner('ok', `${matchedNames.join(', ')} 확인됨 · 이 박스 ${stillRemaining.length}개 더 남음`, `${sizeList} — 계속 스캔해주세요`, '📦');
   } else {
-    showBanner('ok', '박스 입고 확인 완료', `${lockedFactory} · ${currentBoxNumber}번 박스 전체 완료`, '✅');
+    showBanner('ok', '박스 입고 확인 완료', `${lotLabelK(lockedLot)} · ${currentBoxNumber}번 박스 전체 완료`, '✅');
     awaitingItemScanFor = null;
     currentBoxNumber = null;
-    lockedFactory = null;
+    lockedLot = null;
   }
 }
 
