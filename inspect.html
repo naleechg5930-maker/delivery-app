@@ -459,7 +459,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     <label style="display:flex; align-items:center; gap:6px; font-size:13px; color:var(--sub); cursor:pointer; margin-left:8px;">
       <input type="checkbox" id="noPrinterToggle"> 이 컴퓨터엔 프린터 없음(대기열로 보내기)
     </label>
-    <button id="goSortBtn" style="margin-left:8px; background:#161D65; color:#fff; border-color:#161D65; font-weight:800;" title="10~100개 전표를 묶어서 한 번에 피킹 → 칸에 나눠 담기 (분배 = 검수)">🧺 분배</button>
+    <button id="goSortBtn" style="margin-left:8px; background:#161D65; color:#fff; border-color:#161D65; font-weight:800;" title="10~49개 전표를 묶어서 한 번에 피킹 → 칸에 나눠 담기 (분배 = 검수)">🧺 분배</button>
     <button id="moreMenuBtn" style="margin-left:8px;">☰ 더보기</button>
     <button id="pasteOpenBtn">📋 화면에서 붙여넣기</button>
     <button id="resetBtn">↺ 검수 초기화</button>
@@ -6784,6 +6784,8 @@ const videoRec = (function(){
 #sortApp .s-qchip{ border:1.5px solid #F59E0B; color:#92400E; background:#fff; border-radius:999px; padding:3px 10px; font-size:12.5px; font-weight:800; cursor:pointer; }
 #sortApp .s-qchip.on{ background:#F59E0B; color:#fff; }
 #sortApp .s-kind.on{ background:#161D65; color:#fff; } #sortApp .s-kind.on b{ background:#F59E0B; color:#111; }
+#sortApp .s-kind.s-doc{ border-color:#7C3AED; color:#7C3AED; } #sortApp .s-kind.s-doc.on{ background:#7C3AED; color:#fff; }
+#sortApp tr.dsel td{ background:#F5F3FF; } #sortApp .dwhy{ display:inline-block; border-radius:999px; padding:1px 9px; font-size:12px; font-weight:800; margin-right:4px; } #sortApp .dw-over{ background:#E0E7FF; color:#3730A3; } #sortApp .dw-big{ background:#FEF3C7; color:#92400E; } #sortApp .dw-ex{ background:#FFE4E6; color:#9F1239; } #sortApp .dprt{ color:#16A34A; font-weight:900; font-size:12.5px; }
 #sortApp .tag-small{ display:inline-block; margin-left:6px; padding:0 7px; border-radius:6px; background:#FEF3C7; color:#92400E; font-size:12px; font-weight:900; }
 #sortApp .bcard:hover{ border-color:#2563EB; }
 #sortApp .ab{ border:2px solid #cbd5e1; border-radius:14px; padding:10px 14px; margin-top:8px; background:#fff; }
@@ -6887,7 +6889,7 @@ const videoRec = (function(){
               <button class="s-kind" data-basis="ship" style="border-radius:0 10px 10px 0;">🚚 배송 구역</button>
             </span>
             <span class="s-row" id="sortRecKindRow" style="gap:6px;">
-              <button class="s-kind" data-rkind="mid">📦 10~100개 <b id="sortRecKMid">0</b></button>
+              <button class="s-kind" data-rkind="mid">📦 10~49개 <b id="sortRecKMid">0</b></button>
               <button class="s-kind" data-rkind="small">🧺 소량 1~9개 <b id="sortRecKSmall">0</b></button>
               <button class="s-kind" data-rkind="all">전체 <b id="sortRecKAll">0</b></button>
             </span>
@@ -6914,9 +6916,10 @@ const videoRec = (function(){
       </div>
       <div class="s-card">
         <div class="s-row" style="margin-bottom:10px;" id="sortKindRow">
-          <button class="s-kind on" data-kind="mid">📦 10~100개 <b id="sortKindMid">0</b></button>
+          <button class="s-kind on" data-kind="mid">📦 10~49개 <b id="sortKindMid">0</b></button>
           <button class="s-kind" data-kind="small">🧺 소량 1~9개 <b id="sortKindSmall">0</b></button>
           <button class="s-kind" data-kind="all">전체 <b id="sortKindAll">0</b></button>
+          <button class="s-kind s-doc" data-kind="doc" title="분배 안 하는 50개 이상 전표 — 묶음 피킹지와 같은 모양으로 전표마다 따로 출력 (QR = 전표 QR → 검수 화면에서 찍기)">🧾 50개↑ 거래명세표 <b id="sortKindDoc">0</b></button>
           <button class="s-kind" data-kind="range" id="sortKindRange" style="display:none">🔢 직접 <span id="sortKindRangeT"></span> <b id="sortKindRangeN">0</b></button>
           <span class="muted" id="sortKindNote">· 칸에는 섞어서 담아도 돼요 (고른 건 탭을 바꿔도 유지)</span>
         </div>
@@ -6932,7 +6935,7 @@ const videoRec = (function(){
           <select class="f" id="sortZone"><option value="">진열구역: 전체</option></select>
           <select class="f" id="sortShip"><option value="">배송구역: 전체</option></select>
           <span class="s-rng" id="sortRng">🔢 수량 <input type="text" id="sortQMin" inputmode="numeric" autocomplete="off" placeholder="—"> ~ <input type="text" id="sortQMax" inputmode="numeric" autocomplete="off" placeholder="—"> 개 <button type="button" id="sortQClr" title="수량 범위 지우기">✕ 지우기</button></span>
-          <button type="button" class="s-qchip" data-q="1-9">1~9</button><button type="button" class="s-qchip" data-q="10-30">10~30</button><button type="button" class="s-qchip" data-q="30-100">30~100</button>
+          <button type="button" class="s-qchip" data-q="1-9">1~9</button><button type="button" class="s-qchip" data-q="10-30">10~30</button><button type="button" class="s-qchip" data-q="30-49">30~49</button>
           <input type="text" id="sortSearch" placeholder="업체·전표번호 검색" style="flex:1; min-width:160px;">
           <button class="btn b-line" id="sortRefresh">🔄 새로고침</button>
         </div>
@@ -6944,7 +6947,7 @@ const videoRec = (function(){
         <div class="s-row" style="margin-top:12px; justify-content:space-between;">
           <span id="sortSelInfo" style="font-weight:900;">선택 0장 · 0개 / 최대 12칸</span>
           <span class="s-row"><button class="btn b-line" id="sortClearSel">선택 해제</button>
-          <button class="btn b-green" id="sortCreate" disabled>칸 배정 + 피킹지 출력 ▶</button></span>
+          <button class="btn b-green" id="sortCreate" disabled>칸 배정 + 피킹지 출력 ▶</button><button class="btn" id="sortDocPrint" style="display:none;background:#7C3AED;color:#fff" disabled>🧾 거래명세표 피킹지 출력</button></span>
         </div>
       </div>
       <div class="s-card" id="sortActiveBox">
@@ -7016,7 +7019,8 @@ const videoRec = (function(){
   app.style.display = 'flex';
   document.title = '분배 · 다건 전표 일괄 피킹';
 
-  const MIN_QTY = 10, MAX_QTY = 100, BOX_QTY = 40, MAX_SLOTS = 12; // 11/16: 6칸 → 12칸
+  const MIN_QTY = 10, MAX_QTY = 49, BOX_QTY = 40, MAX_SLOTS = 12; // 11/16: 6칸 → 12칸 · 12/03: 50개 이상은 분배 안 함 (→ 🧾 50개↑ 거래명세표 탭)
+  const DOC_MIN = 50;
   const EXCLUDE_NOTES = ['개인구매', '미출고전표', '샘플결제'];
   let view = 'pick', candidates = [], selected = [], batches = [], active = null, st = null, locOrder = null;
   let replayQueue = Promise.resolve(), saveTimer = null;
@@ -7340,6 +7344,7 @@ const videoRec = (function(){
     items.forEach(it => { const a = exAllowed(company, it.code, it.qty); if(a < it.qty) parts.push(a > 0 ? `${it.code} 배분 ${a}개까지 (${it.qty - a}개 제외)` : `${it.code} ${it.qty}개`); });
     return parts;
   }
+  let docCands = [], docSel = [];
   function buildCandidates(){
     const groups = {};
     const today = new Date();
@@ -7355,14 +7360,24 @@ const videoRec = (function(){
       const it = g.items[c] || (g.items[c] = { code: c, name: r.name || '', spec: r.spec || '', qty: 0 });
       it.qty += qty;
     });
-    const out = [];
+    const out = [], docs = [];
     Object.values(groups).forEach(g => {
-      if(g.bad) return;
+      if(g.bad) return; // 샘플·개인구매 등은 분배도 거래명세표 탭도 아님
       if(canonDate(g.canon) < minYmd) return;
       if(processedDocMap[g.canon]) return;
       const ps = pickingStateCache[g.canon];
       const items = Object.values(g.items);
       const total = items.reduce((a, b) => a + b.qty, 0);
+      // 12/03: 50개 이상 → 분배 안 함. "🧾 50개↑ 거래명세표" 탭에서 전표마다 피킹지 출력
+      if(total >= DOC_MIN){
+        if(sortLockMap[g.canon]) return; // 예전에 묶음에 들어간 전표
+        let zone = ''; try{ zone = guessZoneForCompany(g.company) || ''; }catch(e){}
+        { const zm = String(zone).trim().match(/^[A-Za-zＡ-Ｚａ-ｚ]+/); if(zm) zone = zm[0].toUpperCase(); }
+        const big = items.filter(i => i.qty >= BOX_QTY);
+        let exCut = []; try{ exCut = exCutText(g.company, items); }catch(e){}
+        docs.push({ canon: g.canon, key: g.key, company: g.company, zone, items, total, sku: items.length, big, exCut, ps: !!ps });
+        return;
+      }
       if(total < 1 || total > MAX_QTY) return; // 11/16: 1~9개 소량도 목록에 (탭으로 구분)
       const lock = sortLockMap[g.canon];
       if(ps && !lock) return; // 이미 일반 피킹 시작
@@ -7381,6 +7396,17 @@ const videoRec = (function(){
     out.sort((a, b) => (a.zone || 'ZZ').localeCompare(b.zone || 'ZZ') || a.canon.localeCompare(b.canon, undefined, { numeric:true }));
     candidates = out;
     selected = selected.filter(c => out.some(o => o.canon === c && !o.lock && !o.ex));
+    docCands = docs;
+    docSel = docSel.filter(c => docs.some(o => o.canon === c));
+  }
+  // 12/03: 거래명세표 피킹지 출력 기록 (이 노트북 기준) — { canon: 'HH:MM' }
+  const docPrinted = (() => { try{ return JSON.parse(localStorage.getItem('docSheetPrinted') || '{}'); }catch(e){ return {}; } })();
+  function markDocPrinted(canons){
+    const t = new Date().toTimeString().slice(0, 5), d0 = new Date(); d0.setDate(d0.getDate() - 4);
+    const minY = d0.toISOString().slice(0, 10).replace(/-/g, '');
+    Object.keys(docPrinted).forEach(k => { if(canonDate(k) < minY) delete docPrinted[k]; });
+    canons.forEach(c => { docPrinted[c] = t; });
+    try{ localStorage.setItem('docSheetPrinted', JSON.stringify(docPrinted)); }catch(e){}
   }
   function canonDate(canon){ const m = canon.match(/(\d{4})\/(\d{2})\/(\d{2})/); return m ? m[1] + m[2] + m[3] : ''; }
   /* 11/16: 10~100개 / 소량 1~9개 / 전체 탭 */
@@ -7475,8 +7501,14 @@ const videoRec = (function(){
     $('sortKindSmall').textContent = candidates.filter(c => c.small && free(c)).length;
     $('sortKindAll').textContent = candidates.filter(free).length;
     const ok = candidates.filter(c => kindOk(c) && free(c)).length;
-    const kindTxt = rangeOn() ? '수량 ' + rangeTxt() : sortKind === 'small' ? '소량 1~9개' : sortKind === 'all' ? '1~100개' : '10~100개 · 한 품목 40개 이상 제외';
+    const kindTxt = rangeOn() ? '수량 ' + rangeTxt() : sortKind === 'small' ? '소량 1~9개' : sortKind === 'all' ? '1~49개' : '10~49개 · 한 품목 40개 이상 제외';
     try{ $('sortKindRangeN').textContent = candidates.filter(c => inRange(c) && free(c)).length; }catch(e){}
+    $('sortKindDoc').textContent = docCands.length;
+    const docMode = sortKind === 'doc' && !rangeOn();
+    $('sortStatRow').style.display = docMode ? 'none' : '';
+    $('sortCreate').style.display = docMode ? 'none' : ''; $('sortDocPrint').style.display = docMode ? '' : 'none';
+    if(docMode){ $('sortKindNote').textContent = '· 분배 안 하는 50개 이상 전표 — 묶음 아님, 고른 전표마다 따로 출력'; renderDocList(zsel.value, ssel.value, q); return; }
+    if(!rangeOn()) $('sortKindNote').textContent = '· 칸에는 섞어서 담아도 돼요 (고른 건 탭을 바꿔도 유지)';
     $('sortPickInfo').textContent = salesCache ? `분배 대상 ${ok}장 (${kindTxt}) · 판매현황 ${salesCacheFetchedAt ? new Date(salesCacheFetchedAt).toLocaleTimeString('ko-KR',{hour12:false}) : ''} 기준` : '판매현황을 받는 중…';
     $('sortCandBody').innerHTML = list.map(c => {
       const si = selected.indexOf(c.canon);
@@ -7489,10 +7521,47 @@ const videoRec = (function(){
     updateSelInfo();
     renderRecs();
   }
+  // 12/03: 🧾 50개↑ 거래명세표 탭 — 분배 칸에 안 넣고, 고른 전표를 전표마다 따로 피킹지로 출력 (QR = 전표 QR)
+  function renderDocList(zv, sv, q){
+    docCands.forEach(applyZone);
+    const list = docCands.filter(c => (!zv || c.pz === zv) && (!sv || (c.zone || UNSET) === sv) && (!q || (c.company + ' ' + c.key).toLowerCase().indexOf(q) !== -1))
+      .sort((a, b) => (a.zone || 'ZZ').localeCompare(b.zone || 'ZZ') || (a.pz === UNSET) - (b.pz === UNSET) || zoneSeq(a.pz) - zoneSeq(b.pz) || a.canon.localeCompare(b.canon, undefined, { numeric:true }));
+    $('sortPickInfo').textContent = salesCache ? `50개 이상 전표 ${docCands.length}장 · 분배 칸에는 안 들어가요 — 골라서 출력하면 전표마다 한 장씩 (QR = 전표 QR → 검수 화면에서 찍으면 그 전표 검수 시작) · 판매현황 ${salesCacheFetchedAt ? new Date(salesCacheFetchedAt).toLocaleTimeString('ko-KR',{hour12:false}) : ''} 기준` : '판매현황을 받는 중…';
+    $('sortCandBody').innerHTML = list.map(c => {
+      const on = docSel.indexOf(c.canon) !== -1;
+      const why = (c.big.length ? `<span class="dwhy dw-big">📦 박스째 ${c.big.length === 1 ? escapeHtml(c.big[0].code) + ' ' + c.big[0].qty + '개' : c.big.length + '품목'}</span>` : '') + (c.exCut.length ? `<span class="dwhy dw-ex">완전분배 ${c.exCut.length}품목 제외</span>` : '') + (c.ps ? '<span class="dwhy" style="background:#E2E8F0;color:#334155">피킹 시작됨</span>' : '');
+      return `<tr class="dcand ${on ? 'dsel' : ''}" data-canon="${escapeHtml(c.canon)}" style="cursor:pointer"><td><input type="checkbox" ${on ? 'checked' : ''} tabindex="-1"></td><td>🧾</td><td>${escapeHtml(c.key)}</td><td>${escapeHtml(c.company)}</td><td>${shipCell(c)}</td><td>${zoneCell(c)}</td><td>${c.sku}</td><td><b>${c.total}</b></td><td>${why}${docPrinted[c.canon] ? ` <span class="dprt">✔ 출력됨 ${escapeHtml(docPrinted[c.canon])}</span>` : ''}</td></tr>`;
+    }).join('') || `<tr><td colspan="9" class="muted" style="padding:16px">지금 50개 이상 전표가 없어요</td></tr>`;
+    $('sortCandBody').querySelectorAll('tr.dcand').forEach(tr => tr.onclick = () => toggleDocSel(tr.getAttribute('data-canon')));
+    updateDocSelInfo();
+    renderRecs();
+  }
+  function toggleDocSel(canon, fromScan){
+    if(!docCands.some(c => c.canon === canon)){ if(fromScan){ sortBeep('err'); say('50개 이상 전표가 아니에요'); } return; }
+    const i = docSel.indexOf(canon);
+    if(i !== -1) docSel.splice(i, 1); else docSel.push(canon);
+    renderCandidates();
+  }
+  function updateDocSelInfo(){
+    const sel = docSel.map(k => docCands.find(c => c.canon === k)).filter(Boolean);
+    $('sortSelInfo').textContent = `선택 ${sel.length}장 · ${sel.reduce((a, c) => a + c.total, 0)}개 — 묶음 아님, 전표마다 따로 출력`;
+    $('sortDocPrint').disabled = !sel.length;
+    $('sortDocPrint').textContent = `🧾 거래명세표 피킹지 출력 (${sel.length}장)`;
+  }
+  $('sortDocPrint').onclick = async () => {
+    const sel = docSel.map(k => docCands.find(c => c.canon === k)).filter(Boolean);
+    if(!sel.length) return;
+    const btn = $('sortDocPrint'); btn.disabled = true; btn.textContent = '피킹지 만드는 중…';
+    try{
+      const ok = await printDocSheets(sel);
+      if(ok){ markDocPrinted(sel.map(c => c.canon)); docSel = []; sortBeep('ok'); showToast(`🧾 거래명세표 피킹지 ${sel.length}장 출력 — 피킹 다 하면 검수 화면에서 전표 QR을 찍으세요`); }
+    } finally { renderCandidates(); }
+  };
   let sortStatF = 'free';
   try{ const v = localStorage.getItem('sortStatF'); if(['free', 'lock', 'ex', 'all'].indexOf(v) !== -1) sortStatF = v; }catch(e){}
   document.querySelectorAll('#sortStatRow .s-kind').forEach(b => b.onclick = () => { sortStatF = b.getAttribute('data-st'); try{ localStorage.setItem('sortStatF', sortStatF); }catch(e){} renderCandidates(); scan.focus(); });
   function toggleSel(canon, fromScan){
+    if(sortKind === 'doc' && !rangeOn()) return toggleDocSel(canon, fromScan);
     const c = candidates.find(x => x.canon === canon);
     if(!c){ if(fromScan){ sortBeep('err'); say('분배 대상이 아니에요'); } return; }
     if(c.lock || c.ex){ sortBeep('err'); say(c.lock ? '다른 묶음 전표예요' : '분배 제외 전표예요'); return; }
@@ -7513,7 +7582,7 @@ const videoRec = (function(){
   $('sortZone').onchange = renderCandidates;
   $('sortShip').onchange = renderCandidates;
   $('sortSearch').oninput = renderCandidates;
-  $('sortClearSel').onclick = () => { selected = []; renderCandidates(); };
+  $('sortClearSel').onclick = () => { if(sortKind === 'doc' && !rangeOn()) docSel = []; else selected = []; renderCandidates(); };
   /* ---------- 11/17: 추천 묶음 (진열 구역별) → 누르면 아래에 목록이 펼쳐지고 골라서 출력 ---------- */
   let recSlots = 6, recs = [], recOpen = null, recSel = [];
   try{ const v = Number(localStorage.getItem('sortRecSlots')); if([4, 6, 8, 10, 12].indexOf(v) !== -1) recSlots = v; }catch(e){}
@@ -7601,7 +7670,7 @@ const videoRec = (function(){
         <div class="co">${r.slips.map(c => escapeHtml(c.company)).join(' · ')}</div>
         ${recKind === 'all' && r.slips.some(c => c.small) ? `<span class="ov" style="background:#FEF3C7;color:#92400E;margin-right:4px">소량 ${r.slips.filter(c => c.small).length}장 포함</span>` : ''}<span class="ov">겹치는 품번 ${st.ov}개 → 피킹지 ${st.kinds}줄</span>
         <button class="btn ${on ? 'b-navy' : 'b-line'}" data-rec="${escapeHtml(r.id)}">${on ? '▼ 아래에서 고르기' : '보기'}</button></div>`;
-    }).join('') : `<div class="muted" style="padding:6px 2px">${rangeOn() ? '수량 ' + rangeTxt() + ' ' : recKind === 'small' ? '소량(1~9개) ' : recKind === 'mid' ? '10~100개 ' : ''}지금 추천할 전표가 없어요 (진열순서 탭이 비어 있으면 전부 "미지정"으로 빠져요)</div>`;
+    }).join('') : `<div class="muted" style="padding:6px 2px">${rangeOn() ? '수량 ' + rangeTxt() + ' ' : recKind === 'small' ? '소량(1~9개) ' : recKind === 'mid' ? '10~49개 ' : ''}지금 추천할 전표가 없어요 (진열순서 탭이 비어 있으면 전부 "미지정"으로 빠져요)</div>`;
     $('sortRecUnset').innerHTML = !unset.length ? '' : recBasis === 'ship'
       ? `<span class="zt u">배송구역 없음</span> ${unset.length}장 · 거래처등록에 배송구역이 없는 업체 — 거래처등록을 채우면 추천에 들어가요 (아래 목록에서 직접 골라 담기는 그대로 돼요)`
       : `<span class="zt u">미지정</span> ${unset.length}장 · 진열순서 탭에 없는 상품만 있는 전표 — 진열순서 탭을 채우면 추천에 들어가요 (아래 목록에서 직접 골라 담기는 그대로 돼요)`;
@@ -7932,6 +8001,81 @@ const videoRec = (function(){
     const go = () => { if(printed) return; printed = true; try{ w.focus(); w.print(); }catch(e){} };
     const img = w.document.querySelector('img');
     if(img && !img.complete){ img.onload = go; setTimeout(go, 1500); } else setTimeout(go, 300);
+  }
+  // 12/03: 50개 이상 전표 → 전표마다 따로 피킹지 (묶음 피킹지와 같은 모양, QR = 전표 QR, 모든 쪽에 QR)
+  async function getBoxCandsFor(codes){
+    if(!gasWebhookUrl || !codes.length) return null;
+    try{
+      const res = await fetchWithTimeout(gasWebhookUrl + '?action=getBoxCandidates&codes=' + encodeURIComponent(codes.join(',')), {}, 15000);
+      const d = await res.json();
+      return d && d.ok ? (d.list || []).filter(c => !c.shipped) : null;
+    }catch(e){ console.warn('박스 목록 못 받음(피킹지는 그대로):', e); return null; }
+  }
+  async function printDocSheets(docs){
+    const w = window.open('', '_blank', 'width=900,height=1000');
+    if(!w){ alert('팝업이 막혀서 피킹지를 못 열었어요. 주소창 오른쪽에서 팝업 허용 후 다시 눌러주세요.'); return false; }
+    try{ w.document.write('<p style="font:16px sans-serif;padding:20px">거래명세표 피킹지 만드는 중…</p>'); }catch(e){}
+    const bigCodes = [...new Set([].concat(...docs.map(d => d.items.filter(it => it.qty >= BOX_QTY).map(it => it.code))))];
+    const [, stk, tsh, boxes] = await Promise.all([ensureLocOrder(), getSheetStock(), getTodayShort(), getBoxCandsFor(bigCodes)]);
+    const md = v => { const m = String(v || '').match(/(\d{4})\D(\d{1,2})\D(\d{1,2})/); return m ? Number(m[2]) + '/' + Number(m[3]) : String(v || ''); };
+    const ymd = v => { const m = String(v || '').match(/(\d{4})\D(\d{1,2})\D(\d{1,2})/); return m ? m[1] + String(m[2]).padStart(2, '0') + String(m[3]).padStart(2, '0') : '99999999'; };
+    const boxHtml = (code, need) => {
+      if(boxes == null) return '<span style="color:#92400E">📦 박스째 (박스 목록 못 받음)</span>';
+      const list = boxes.filter(b => String(b.code || '').toUpperCase() === code).sort((a, b) => ymd(a.shipDate || a.inDate).localeCompare(ymd(b.shipDate || b.inDate)) || ymd(a.inDate).localeCompare(ymd(b.inDate)));
+      if(!list.length) return '<span style="color:#92400E">📦 박스째 — 박스목록에 없음</span>';
+      return list.slice(0, 2).map((b, i) => `<div style="white-space:nowrap">${i ? '' : '📦 '}<b>${escapeHtml((b.factory || '?') + '-' + b.boxNo)}</b> ${Number(b.qty) || ''}개 <span style="font-weight:600;color:#92400E">${b.shipDate ? '출하 ' + escapeHtml(md(b.shipDate)) : '입고 ' + escapeHtml(md(b.inDate))}${i === 0 && list.length > 1 ? ' · 가장 오래됨' : ''}</span></div>`).join('') + (list.length > 2 ? `<div style="font-weight:600;color:#92400E">외 ${list.length - 2}박스</div>` : '');
+    };
+    const now = new Date(), nowTxt = now.toLocaleString('ko-KR', { hour12:false });
+    const stockInfoOf = shortN => stk ? `재고 ${escapeHtml(String(stk.updatedAt || '').slice(0, 5) || new Date(sheetStockAt).toTimeString().slice(0, 5))} 기준` + (shortN ? ` · <b style="color:#DC2626">⚠ 재고 부족 ${shortN}품번</b>` : '') : '<span style="color:#B45309">현재고를 불러오지 못했어요 (—로 표시)</span>';
+    const sections = docs.map((d, di) => {
+      const { nd, ct } = slotNeedCut({ company: d.company, items: d.items });
+      const rows = d.items.map(it => {
+        const l = locOf(it.code); let rp = 0; try{ const r = (repairStock.items || {})[it.code]; rp = r && r.l > 0 ? r.l : 0; }catch(e){}
+        const need = nd[it.code] || 0, cut = ct[it.code] || 0, cur = stockQtyOf(stk, it.code);
+        return { code: it.code, name: it.name, spec: it.spec, need, cut, zone: l ? l.zone : '', seq: l ? l.seq : 9999, rp, cur, short: cur != null && cur < need ? need - cur : 0, box: need >= BOX_QTY, inb: recentInboundOf(stk, it.code), mv: recentMovesOf(stk, it.code), ms: todayShortOf(tsh, it.code) };
+      }).sort((x, y) => x.seq - y.seq || x.code.localeCompare(y.code));
+      const total = rows.reduce((a, r) => a + r.need, 0), cutN = rows.reduce((a, r) => a + r.cut, 0);
+      const shortN = rows.filter(r => r.short).length;
+      let qr = ''; try{ qr = makeLocalQrDataUrl(docRawOfKey(d.key)); }catch(e){}
+      const zone = sheetZoneOf(d.company);
+      return `<section${di < docs.length - 1 ? ' class="pb"' : ''}>
+      <div class="h"><div><div class="t"><span class="dt">거래명세표</span>피킹지 ${escapeHtml(d.key)}</div><div class="m">${nowTxt} 출력 · ${escapeHtml(d.company)} · ${rows.length}품목 · ${total}개${cutN ? ` <span style="color:#C2410C">(완전분배 −${cutN})</span>` : ''} · 피킹 다 하면 <b>검수 화면</b>에서 전표 QR 찍고 검수</div><div class="stk">${stockInfoOf(shortN)}</div></div></div>
+      <div class="slots"><span>${zone ? `<em class="zn">${escapeHtml(zone)}</em>` : ''}<b class="co">${escapeHtml(d.company)}</b> (${escapeHtml(d.key)}) · ${total}개</span></div>
+      <table><thead>${qr ? `<tr class="rq"><th colspan="6"><div class="rqb"><div class="l"><b>전표 QR · ${escapeHtml(d.company)} ${escapeHtml(d.key)}</b><br><span>검수 화면에서 찍으면 이 전표 검수가 시작돼요 (분배 화면 아님) — 어느 쪽 QR을 찍어도 돼요</span></div><img src="${qr}"></div></th></tr>` : ''}<tr><th style="width:8%">위치</th><th>품목 / 규격</th><th class="n" style="width:7%;text-align:center">수량</th><th style="width:20%">박스째 (40개↑)</th><th style="width:22%">금일 이동 · 최근 입고</th><th class="s" style="width:8%">현재고</th></tr></thead><tbody>
+      ${rows.map(r => `<tr${r.short ? ' class="low"' : ''}><td>${escapeHtml(r.zone || '—')}</td><td>${escapeHtml(r.name)} ${escapeHtml(r.spec)}${r.seq === 9999 ? ' <span style="color:#94a3b8">(진열순서 없음)</span>' : ''}${r.rp ? ` <b style="color:#B45309">🧵 수선품 ${r.rp}개 먼저</b>` : ''}${r.cut ? `<br><b style="color:#C2410C">⚠ 완전분배 ${r.cut}개 제외 — ${r.need ? r.need + '개만 피킹' : '피킹하지 마세요'}</b>` : ''}</td><td class="n">${r.cut ? `<s style="color:#94a3b8;font-size:12px">${r.need + r.cut}</s> ` : ''}${r.need}</td><td class="bx">${r.box ? boxHtml(String(r.code).toUpperCase(), r.need) : ''}</td><td class="ib">${recentMovesHtml(r.mv, stk && stk.today)}${r.mv && r.mv.length && r.inb && !r.inb.length ? '' : recentInboundHtml(r.inb)}</td><td class="s${r.short ? ' low' : ''}">${r.cur == null ? '—' : r.cur}${r.short ? `<span class="w">⚠ 부족 ${r.short}</span>` : ''}${r.ms ? `<span class="ms">⚠ 오늘 미스캔 −${r.ms.short}${r.ms.n > 1 ? ` (${r.ms.n}건)` : ''}</span>` : ''}</td></tr>`).join('')}
+      </tbody></table>
+      <div class="f">진열순서 탭 순서대로 정렬 · 한 바퀴 피킹 → 검수대에서 <b>검수 화면</b>에 전표 QR을 찍고 평소처럼 검수 · 박스째는 출하 오래된 박스부터</div></section>`;
+    }).join('');
+    const html = `<!doctype html><html><head><meta charset="utf-8"><title>거래명세표 피킹지 ${docs.length}장</title><style>
+      @page{ size:A4; margin:12mm; } body{ font-family:'Malgun Gothic','Noto Sans KR',sans-serif; color:#111; margin:0; }
+      section.pb{ break-after:page; page-break-after:always; }
+      .h{ display:flex; justify-content:space-between; align-items:flex-start; border-bottom:2px solid #111; padding-bottom:3px; }
+      .h .t{ font-size:22px; font-weight:900; line-height:1.15; } .h .m{ font-size:12px; margin-top:1px; }
+      .dt{ display:inline-block; background:#7C3AED; color:#fff; border-radius:5px; padding:0 7px; font-size:14px; font-weight:900; margin-right:6px; vertical-align:2px; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+      .slots{ margin:4px 0 5px; font-size:14px; line-height:1.5; } .slots .co{ font-weight:900; }
+      .zn{ font-style:normal; display:inline-block; background:#111; color:#fff; border-radius:5px; padding:0 7px; font-weight:900; margin-right:6px; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+      table{ width:100%; border-collapse:collapse; font-size:13px; } th{ background:#e5e7eb; text-align:left; padding:3px 5px; border-bottom:2px solid #111; }
+      td{ padding:2px 5px; border-bottom:1px solid #cbd5e1; line-height:1.25; } td.n{ font-size:16px; font-weight:900; text-align:center; }
+      td.s{ text-align:center; font-size:14px; font-weight:600; color:#94A3B8; background:#F1F5F9; border-left:1px solid #cbd5e1; } td.s.low{ color:#DC2626; font-weight:800; }
+      th.s{ text-align:center; color:#64748B; background:#EEF2F6; border-left:1px solid #cbd5e1; }
+      td.n, th.n{ border-right:2px solid #111; }
+      td.s .ms{ display:block; font-size:10.5px; font-weight:900; color:#B45309; line-height:1.15; white-space:nowrap; } td.s .w{ display:block; font-size:11px; font-weight:900; line-height:1.1; }
+      td.bx{ font-size:12px; font-weight:800; color:#B45309; line-height:1.3; } tr.low td{ background:#FEF2F2; }
+      .stk{ font-size:12px; margin-top:1px; }
+      td.ib{ font-size:11px; line-height:1.2; } td.ib .mv{ color:#0F766E; } td.ib .mv .q{ color:#0F766E; font-weight:800; } td.ib .rt{ color:#64748B; } td.ib .q{ color:#334155; } td.ib .none{ color:#94a3b8; }
+      .f{ margin-top:5px; font-size:11.5px; color:#334155; }
+      thead tr.rq th{ background:#fff; border-bottom:1.5px solid #111; padding:1mm 0 1.2mm; }
+      .rqb{ display:flex; justify-content:space-between; align-items:center; gap:8px; }
+      .rqb .l{ font-size:12px; font-weight:700; color:#111; line-height:1.35; } .rqb .l b{ font-size:15px; font-weight:900; } .rqb .l span{ color:#475569; font-weight:600; }
+      .rqb img{ width:24mm; height:24mm; display:block; }
+      tr{ break-inside:avoid; page-break-inside:avoid; }
+    </style></head><body>${sections}</body></html>`;
+    w.document.open(); w.document.write(html); w.document.close();
+    let printed = false;
+    const go = () => { if(printed) return; printed = true; try{ w.focus(); w.print(); }catch(e){} };
+    const imgs = [...w.document.querySelectorAll('img')];
+    if(imgs.some(i => !i.complete)){ let n = imgs.filter(i => !i.complete).length; imgs.forEach(i => { if(!i.complete) i.onload = () => { if(--n <= 0) go(); }; }); setTimeout(go, 2000); } else setTimeout(go, 300);
+    return true;
   }
   $('sortReprint').onclick = () => { if(active) printPickSheet(active); };
   // 11/19: 칸 번호 QR (SLOT|1 ~ SLOT|12) — 박스마다 붙여두면 전표 대신 찍어서 넣은 칸 확인
