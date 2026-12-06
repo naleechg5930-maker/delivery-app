@@ -8248,11 +8248,13 @@ const videoRec = (function(){
       const o = sv[n] && sv[n].bid === active.id ? sv[n] : null;
       const canPartial = !rec && !full && !fail && have > 0 && active.status === '분배중' && !(st.partial && st.partial[n]);
       const q = rec ? ((st.partial && st.partial[n]) ? '✅ 검수완료 (미스캔 제외)' : '✅ 검수완료') : (st.partial && st.partial[n] && !fail) ? ('⏳ ' + ((o && o.note) || '미스캔 제외 완료 처리 중…')) : fail ? `⚠️ 확인 필요 <button class="btn b-red" style="padding:2px 8px;font-size:12px" data-retry="${n}">다시</button>` : full ? ('⏳ ' + ((o && o.note) || '검수기록 저장 중…')) : `${have}/${need}`;
-      html += `<div class="cell ${cls}${leftFilter === n ? ' pick' : ''}" data-slot="${n}"><div class="no">${n}</div><div class="co">${escapeHtml(s.company)}</div><div class="k">${escapeHtml(s.key)}</div><div class="bar"><i style="width:${need ? Math.round(have / need * 100) : 0}%"></i></div><div class="q">${q}</div>${slotSum(st.cut && st.cut[n]) ? `<div class="k" style="color:${rec ? '#fff' : '#C2410C'};font-weight:800">완전분배 ${slotSum(st.cut[n])}개 제외</div>` : ''}${fail ? `<div class="k" style="color:#DC2626">${escapeHtml(fail)}</div>` : ''}${leftFilter === n && canPartial ? `<button class="btn b-red" style="margin-top:6px;padding:4px 8px;font-size:12px;width:100%" data-partial="${n}">⚡ 미스캔 제외 완료</button>` : ''}</div>`;
+      html += `<div class="cell ${cls}${leftFilter === n ? ' pick' : ''}" data-slot="${n}"><div class="no">${n}</div><div class="co">${escapeHtml(s.company)}</div><div class="k">${escapeHtml(s.key)}</div><div class="bar"><i style="width:${need ? Math.round(have / need * 100) : 0}%"></i></div><div class="q">${q}</div>${slotSum(st.cut && st.cut[n]) ? `<div class="k" style="color:${rec ? '#fff' : '#C2410C'};font-weight:800">완전분배 ${slotSum(st.cut[n])}개 제외</div>` : ''}${fail ? `<div class="k" style="color:#DC2626">${escapeHtml(fail)}</div><div style="display:flex;gap:4px;margin-top:5px;flex-wrap:wrap">${/판매현황/.test(fail) ? `<button class="btn b-navy" style="flex:1;padding:4px 6px;font-size:12px" data-sync="${n}" title="이 칸만 새 판매현황 수량으로 바꿔요 — 늘었으면 더 넣고, 줄었으면 칸에서 빼요">🔄 새 판매현황으로</button>` : ''}<button class="btn b-line" style="flex:1;padding:4px 6px;font-size:12px" data-unslot="${n}" title="이 전표만 묶음에서 빼요 — 칸 상품을 들고 검수 화면에서 따로 검수">↩ 이 칸 빼기</button></div>` : ''}${leftFilter === n && canPartial ? `<button class="btn b-red" style="margin-top:6px;padding:4px 8px;font-size:12px;width:100%" data-partial="${n}">⚡ 미스캔 제외 완료</button>` : ''}</div>`;
     }
     $('sortCells').innerHTML = html;
     $('sortCells').querySelectorAll('[data-partial]').forEach(bt => bt.addEventListener('click', ev => { ev.stopPropagation(); partialSlot(Number(bt.getAttribute('data-partial'))); }));
-    $('sortCells').querySelectorAll('.cell[data-slot]').forEach(el => el.addEventListener('click', ev => { if(ev.target.closest('[data-retry]') || ev.target.closest('[data-partial]')) return; const n = Number(el.getAttribute('data-slot')); leftFilter = leftFilter === n ? 0 : n; renderRun(); }));
+    $('sortCells').querySelectorAll('[data-sync]').forEach(bt => bt.addEventListener('click', ev => { ev.stopPropagation(); syncSlotToSales(Number(bt.getAttribute('data-sync'))); }));
+    $('sortCells').querySelectorAll('[data-unslot]').forEach(bt => bt.addEventListener('click', ev => { ev.stopPropagation(); removeSlotFromBatch(Number(bt.getAttribute('data-unslot'))); }));
+    $('sortCells').querySelectorAll('.cell[data-slot]').forEach(el => el.addEventListener('click', ev => { if(ev.target.closest('[data-retry]') || ev.target.closest('[data-partial]') || ev.target.closest('[data-sync]') || ev.target.closest('[data-unslot]')) return; const n = Number(el.getAttribute('data-slot')); leftFilter = leftFilter === n ? 0 : n; renderRun(); }));
     renderLeft();
     $('sortCells').querySelectorAll('[data-retry]').forEach(b => b.onclick = () => retrySlot(Number(b.getAttribute('data-retry'))));
     $('sortLog').innerHTML = st.log.slice(0, 40).map(l => `<div class="${l.bad ? 'bad' : ''}">${escapeHtml(l.t)} · ${escapeHtml(l.m)}</div>`).join('');
@@ -9299,6 +9301,86 @@ const videoRec = (function(){
     paintPrintBtn(); say(directPrint ? '라벨 바로 인쇄' : '라벨 인쇄 대기열로'); scan.focus();
   };
   paintPrintBtn();
+  /* 12/06: 묶음 진행 중에 판매현황이 바뀐 칸
+     - 🔄 새 판매현황으로: 그 칸 품목·수량을 새 판매현황으로 바꿔 저장(서버) → 늘었으면 더 넣고, 줄었으면 칸에서 빼고 → 다 차면 자동으로 검수기록
+     - ↩ 이 칸 빼기: 그 전표만 묶음에서 빼서 잠금 해제 → 칸 상품을 들고 검수 화면에서 따로 검수 (나머지 칸은 그대로 분배) */
+  let slotSyncBusy = false;
+  async function syncSlotToSales(n){
+    if(!active || !st || st.recorded[n] || slotSyncBusy) return;
+    const s = active.slots.find(x => x.slot === n); if(!s) return;
+    slotSyncBusy = true; const b = active;
+    try{
+      logLine(`${n}번 ${s.company} — 새 판매현황 받는 중…`); renderRun();
+      try{ await refreshSalesCache(); }catch(e){}
+      if(active !== b) return;
+      const canon = canonicalDocKeyJS(s.key), fresh = {};
+      (salesCache || []).forEach(r => {
+        if(canonicalDocKeyJS(r.key) !== canon) return;
+        const q = parseFloat(String(r.qty).replace(/,/g, '')) || 0; if(!r.code || q <= 0) return;
+        const c = stripOrderCodeSuffix(String(r.code)).toUpperCase();
+        const it = fresh[c] || (fresh[c] = { code: c, name: r.name || '', spec: r.spec || '', qty: 0 }); it.qty += q;
+      });
+      if(!Object.keys(fresh).length){ sortBeep('err'); alert(`${n}번 ${s.company} (${s.key})\n\n새 판매현황에 이 전표가 없어요 (삭제됐거나 번호가 바뀜).\n[↩ 이 칸 빼기]로 빼고, 칸에 넣은 상품은 제자리에 돌려놓아 주세요.`); scan.focus(); return; }
+      // 품목 순서는 그대로 두고(진행 기록이 품목 번호로 저장됨) 수량만 바꾸고, 새 품번은 뒤에 붙임
+      const items = s.items.map(it => Object.assign({}, it, { qty: fresh[it.code] ? fresh[it.code].qty : 0 }));
+      Object.keys(fresh).forEach(c => { if(!items.some(i => i.code === c)) items.push(fresh[c]); });
+      const oldQ = {}; s.items.forEach(it => oldQ[it.code] = (oldQ[it.code] || 0) + Number(it.qty || 0));
+      const ch = items.filter(it => (oldQ[it.code] || 0) !== it.qty);
+      if(!ch.length){ logLine(`${n}번 ${s.company} — 판매현황 수량은 그대로예요 → 다시 넘겨요`); retrySlot(n); return; }
+      // 새 수량 기준으로 칸에 더 들어간 것 / 더 넣어야 할 것
+      const probe = { company: s.company, items }; const nc = slotNeedCut(probe);
+      const extra = [], more = [];
+      Object.keys(Object.assign({}, nc.nd, st.counts[n] || {})).forEach(c => {
+        const hv = (st.counts[n] || {})[c] || 0, nd = nc.nd[c] || 0;
+        if(hv > nd) extra.push({ c, k: hv - nd }); else if(nd > hv) more.push({ c, k: nd - hv });
+      });
+      const lines = ch.map(it => `• ${it.code} ${it.name || ''} ${it.spec || ''}: ${oldQ[it.code] || 0}개 → ${it.qty}개`).join('\n');
+      const msg = `${n}번 ${s.company} (${s.key})\n판매현황이 바뀌었어요:\n${lines}\n\n` +
+        (extra.length ? `▶ ${n}번 칸에서 빼야 할 상품:\n${extra.map(x => `   ${x.c} ${x.k}개`).join('\n')}\n` : '') +
+        (more.length ? `▶ 더 넣어야 할 상품:\n${more.map(x => `   ${x.c} ${x.k}개`).join('\n')}\n` : '') +
+        `\n새 수량으로 맞출까요?` + (extra.length ? ' (칸에서 위 상품을 뺀 뒤 [확인])' : '');
+      if(!confirm(msg)){ scan.focus(); return; }
+      // 칸 수량 바꾸기
+      s.items = items; s.qty = items.reduce((a, it) => a + it.qty, 0); s.sku = items.filter(it => it.qty > 0).length;
+      st.need[n] = nc.nd; st.cut = st.cut || {}; st.cut[n] = nc.ct;
+      extra.forEach(x => { trimSeq(n, x.c, x.k); const nd = nc.nd[x.c] || 0; if(nd) st.counts[n][x.c] = nd; else delete st.counts[n][x.c]; });
+      delete st.failed[n]; if(st.replayTries) delete st.replayTries[n];
+      let saved = false;
+      try{ const d = await post({ type:'sortUpdateSlot', id: b.id, slot: n, items, qty: s.qty, sku: s.sku, progress: packProgress() }); saved = !!(d && d.ok); if(!saved) logLine(`${n}번 새 수량 서버 저장 실패: ${(d && d.error) || ''}`, true); }
+      catch(e){ logLine(`${n}번 새 수량 서버 저장 실패: ${e.message}`, true); }
+      logLine(`${n}번 ${s.company} → 새 판매현황으로 맞춤 (${ch.map(it => `${it.code} ${oldQ[it.code] || 0}→${it.qty}`).join(', ')})${extra.length ? ' · 칸에서 뺌 ' + extra.map(x => x.c + ' ' + x.k + '개').join(', ') : ''}${saved ? '' : ' · ⚠ 서버 저장 안 됨(이 PC에서만 바뀜)'}`, !saved);
+      renderRun(); scheduleSave(true);
+      if(slotFull(n) || (st.partial && st.partial[n])){ announce(n, true); enqueueReplay(n); }
+      else { sortBeep('ok'); big('', n, `${n}번 ${s.company} — 새 수량으로 바꿨어요`, `더 넣을 상품: ${more.map(x => x.c + ' ' + x.k + '개').join(', ')} · 찍어서 넣으면 다 찼을 때 자동으로 검수기록`); say(`${NUM_WORD[n]} 칸에 더 넣어주세요`); }
+    } finally { slotSyncBusy = false; setTimeout(() => scan.focus(), 50); }
+  }
+  async function removeSlotFromBatch(n){
+    if(!active || !st || st.recorded[n]) return;
+    const s = active.slots.find(x => x.slot === n); if(!s) return;
+    const have = slotSum(st.counts[n]);
+    if(!confirm(`${n}번 ${s.company} (${s.key}) 전표를 이 묶음에서 뺄까요?\n\n· 이 칸에 넣은 ${have}개는 분배 기록에서 빠져요.\n· 칸 상품을 그대로 들고 검수 화면에서 이 전표를 찍어 따로 검수하세요 (새 판매현황 수량 기준).\n· 나머지 칸은 그대로 계속 분배해요.`)){ scan.focus(); return; }
+    const b = active;
+    const keep = active.slots.filter(x => x.slot !== n);
+    const prog = packProgress();
+    [prog.counts, prog.seqI, prog.tsD, prog.ms, prog.recorded, prog.failed, prog.labeled, prog.partial].forEach(o => { if(o) delete o[n]; });
+    let d;
+    try{ d = await post({ type:'sortRemoveSlot', id: b.id, slot: n, progress: prog }); }catch(e){ d = { ok:false, error: e.message }; }
+    if(!d || !d.ok){ sortBeep('err'); alert('빼지 못했어요: ' + ((d && d.error) || '') + '\n잠시 후 다시 눌러주세요.'); scan.focus(); return; }
+    if(active !== b) return;
+    b.slots = keep;
+    ['need', 'cut', 'counts', 'seq', 'ts', 'ms', 'recorded', 'failed', 'labeled', 'partial'].forEach(k => { if(st[k]) delete st[k][n]; });
+    if(st.replayTries) delete st.replayTries[n];
+    try{ delete sortLockMap[canonicalDocKeyJS(s.key)]; }catch(e){}
+    if(lockSlot === n) lockSlot = 0; if(leftFilter === n) leftFilter = 0;
+    logLine(`${n}번 ${s.company} (${s.key}) → 묶음에서 뺌 · 검수 화면에서 따로 검수하세요`, true);
+    sortBeep('ok'); say(`${NUM_WORD[n]} 칸을 뺐어요. 검수 화면에서 검수해주세요`);
+    big('done', '↩', `${n}번 ${s.company} 칸을 뺐어요`, `칸 상품을 들고 검수 화면에서 ${s.key} 전표를 찍어 검수하세요 · 나머지 칸은 계속 분배`);
+    try{ refreshSortLocks(); }catch(e){}
+    renderRun(); scheduleSave(true);
+    if(!keep.length){ active = null; st = null; try{ localStorage.removeItem('sortActiveId'); }catch(e){} renderRun(); setView('pick'); loadBatches(); return; }
+    checkAllDone();
+    setTimeout(() => scan.focus(), 50);
+  }
   // 11/17: ⚡ 미스캔 제외 완료 — 그 칸에 찍은 것만으로 검수완료 (검수 화면의 [⚡ 미스캔 제외 강제완료]와 같음)
   function partialSlot(n){
     if(!active || !st || st.recorded[n]) return;
@@ -9367,7 +9449,7 @@ const videoRec = (function(){
       const partial = !!(st.partial && st.partial[n]);
       const have = partial ? st.need[n] : (st.counts[n] || {}); // 미스캔 제외면 "찍은 수량"이 아니라 "묶을 때 주문 수량"과 비교
       const diff = Object.keys(Object.assign({}, need, have)).filter(c => (need[c] || 0) !== (have[c] || 0));
-      if(diff.length) throw new Error('판매현황 수량이 바뀌었어요: ' + diff.slice(0, 3).join(', ') + ' → 검수 화면에서 확인');
+      if(diff.length) throw new Error('판매현황 수량이 바뀌었어요: ' + diff.slice(0, 3).join(', ') + ' → 아래 [🔄 새 판매현황으로]');
       // 11/16: 검수 화면 쪽에 숨어서 떠 있는 경고(오피킹·전표 전환·박스 선택)가 있으면 스캔이 전부 막히므로 먼저 닫는다
       try{ if(mispickBlocking) confirmMispick(); }catch(e){}
       try{ if(docSwitchBlocking){ docSwitchBlocking = false; const ov = document.getElementById('docSwitchOverlay'); if(ov) ov.style.display = 'none'; if(docSwitchResolve){ const r = docSwitchResolve; docSwitchResolve = null; r(false); } } }catch(e){}
