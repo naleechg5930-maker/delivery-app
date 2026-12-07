@@ -3688,9 +3688,9 @@ document.getElementById('exclusiveConfirmBtn').addEventListener('click', () => {
    - 남은 수량에서 가져가는 합계(탭에 없는 업체 주문 + 탭에 적힌 업체의 몫 넘은 만큼)가 남은 수량보다 많을 때만 막음
      (막히는 건 남은 수량에서 가져가는 업체 전표만 · 몫 안에서만 가져가는 업체는 그대로 출고)
    막히면 [작업 시작] 없이 [전표 닫기]만 → e카운트 수정 → 판매현황 올리기 → 전표 다시 찍기. 분배 화면에서도 같은 전표는 ✋ 제외. */
-let partialAlloc = { exact: {}, prefix: [], inbound: {}, date: '' }, partialBlocking = false;
+let partialAlloc = { exact: {}, prefix: [], inbound: {}, moved: {}, date: '' }, partialBlocking = false;
 function buildPartialIndex(data){
-  const idx = { exact: {}, prefix: [], inbound: (data && data.inbound) || {}, date: (data && data.date) || '' }, pre = {};
+  const idx = { exact: {}, prefix: [], inbound: (data && data.inbound) || {}, moved: (data && data.moved) || {}, date: (data && data.date) || '' }, pre = {};
   ((data && data.list) || []).forEach(r => {
     const code = String(r.code || '').trim().toUpperCase(), company = String(r.company || '').trim();
     if(!code || !company) return;
@@ -3749,7 +3749,9 @@ function partialProblems(company, items, canon){
     const dm = partialDemand(g.code, canon, company, items);
     const allocOf = k => { const e = g.list.find(x => x.key === k); return e ? (Number(e.qty) || 0) : null; };
     const allocSum = g.list.reduce((a, e) => a + (Number(e.qty) || 0), 0);
-    const inbound = stale ? 0 : (Number(partialAlloc.inbound[g.code]) || 0);
+    const inb = stale ? 0 : (Number(partialAlloc.inbound[g.code]) || 0);
+    const mv = stale ? 0 : (Number((partialAlloc.moved || {})[g.code]) || 0); // 12/07 저녁: 재고이동(들어오면 +, 나가면 −)도 같이
+    const inbound = inb + mv;
     const remain = Math.max(0, inbound - allocSum);
     let use = 0; const parts = [];
     Object.keys(dm.by).forEach(k => {
@@ -3761,7 +3763,7 @@ function partialProblems(company, items, canon){
     const myA = allocOf(ck), myOver = Math.max(0, (dm.by[ck] || 0) - (myA || 0));
     if(use > remain && myOver > 0) out.push({ code: g.code,
       short: `${g.code} 남은 ${remain}개 · 가져가는 합계 ${use}개`,
-      html: `<b>${escapeHtml(g.code)}</b> · 오늘 입고 ${inbound}개 − 부분분배 ${allocSum}개 = 남은 <b>${remain}개</b>${inbound ? '' : ' <span style="color:#fde047">(오늘 입고가 재고조회에 아직 안 잡혔어요)</span>'}`
+      html: `<b>${escapeHtml(g.code)}</b> · 오늘 입고 ${inb}개${mv ? ` ${mv > 0 ? '+' : '−'} 재고이동 ${Math.abs(mv)}개` : ''} − 부분분배 ${allocSum}개 = 남은 <b>${remain}개</b>${inbound ? '' : ' <span style="color:#fde047">(오늘 입고·재고이동이 재고조회에 아직 안 잡혔어요)</span>'}`
         + `<br><span style="color:#fed7aa">→ 남은 수량에서 가져가는 합계 <b>${use}개</b> · <b>${use - remain}개 초과</b>${myA !== null ? ` (이 업체: 몫 ${myA}개 + ${myOver}개 더)` : ` (이 업체 ${myOver}개)`}</span>`
         + `<br><span style="font-size:15px; opacity:0.9">남은 수량에서 가져가는 업체: ${escapeHtml(parts.join(', '))}<br>부분분배: ${escapeHtml(g.list.map(e => `${e.company} ${e.qty}`).join(', '))}</span>` });
   });
@@ -3778,7 +3780,7 @@ async function refreshPartialAlloc(timeoutMs){
 }
 (async function(){ try{ const saved = await idbGet('partialAlloc'); if(saved && Array.isArray(saved.list)) buildPartialIndex(saved); }catch(e){} })();
 setTimeout(() => refreshPartialAlloc(30000), 3500);
-setInterval(() => refreshPartialAlloc(), 5 * 60 * 1000);
+setInterval(() => refreshPartialAlloc(), 60 * 1000); // 12/07 저녁: 1분마다 (입고·재고이동 바로 반영)
 function showPartialBlock(company, docKey, probs){
   items.forEach(it => { if(probs.some(p => partialCodeIn(p.code, it.code)) && !(it.exNote || '').includes('부분분배')) it.exNote = (it.exNote ? it.exNote + ' · ' : '') + '부분분배 초과'; });
   try{ renderTable(); }catch(e){}
@@ -7937,7 +7939,9 @@ const videoRec = (function(){
   };
   async function refreshAll(){
     $('sortPickInfo').textContent = '새로 받는 중…';
-    await Promise.all([refreshSalesCache(), refreshProcessedDocs().catch(() => {}), refreshPickingStates().catch(() => {}), refreshSortLocks()]);
+    await Promise.all([refreshSalesCache(), refreshProcessedDocs().catch(() => {}), refreshPickingStates().catch(() => {}), refreshSortLocks(),
+      refreshPartialAlloc(15000).catch(() => {}), (typeof refreshExclusiveAlloc === 'function' ? Promise.resolve(refreshExclusiveAlloc()).catch(() => {}) : null)]);
+    try{ if(salesCache) buildCandidates(); }catch(e){} // 부분분배·완전분배 다시 계산 → 제외됐던 전표도 풀렸으면 다시 올라옴
     renderCandidates(); await loadBatches();
   }
   $('sortRefresh').onclick = refreshAll;
