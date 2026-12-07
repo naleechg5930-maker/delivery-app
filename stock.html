@@ -1961,8 +1961,9 @@ async function misShoot(){
     if(qr.hb){ read.factory = qr.hb.fac; read.facCands = qr.hb.fac ? [qr.hb.fac] : []; read.ct = String(Number(qr.hb.no)); if(qr.hb.date) read.date = qr.hb.date; }
     if(fieldRead){ if(fieldRead.factory) { read.factory = fieldRead.factory; read.facCands = [fieldRead.factory].concat(read.facCands || []); } if(fieldRead.ct) read.ct = String(Number(fieldRead.ct)); if(fieldRead.date) read.date = fieldRead.date; }
     if(!read.ct && qr.boxNo) read.ct = String(Number(qr.boxNo));
-    misState = { thumb, photo, read, qr, text: text.slice(0, 1500), res: null, pickBox: 0, pairs: [], manual: null, head: null };
-    await misFind();
+    misState = { thumb, photo, read, qr, text: text.slice(0, 1500), res: { ok: true, boxes: [], factories: [] }, pickBox: 0, pairs: [], manual: null, head: null };
+    // 12/07: 박스목록(입고 기록)에서 찾지 않고 사진에서 읽은 내용(QR 품목·라벨 글씨)만으로 — 입고에서 빠진 박스도 그대로 진행
+    misResetPairs(); misRender();
   }finally{ btn.disabled = false; }
 }
 async function misFind(manual){
@@ -1977,19 +1978,20 @@ async function misFind(manual){
   st.res = res; st.manual = manual || null; st.pickBox = 0; st.head = null;
   misResetPairs(); misRender();
 }
-function misBox(){ const st = misState; return (st && st.res && st.res.boxes[st.pickBox]) || null; }
-function misHead(){ // 머리줄: 박스를 찾았으면 박스목록 기준, 못 찾았으면 읽은 글씨 / 직접 입력
-  const st = misState, b = misBox();
+// 12/07: 사진 속 라벨 QR 품목 = "라벨 품목" (박스목록 안 봄)
+function misBox(){ const st = misState; return (st && st.qr && st.qr.items && st.qr.items.length) ? { lines: st.qr.items.map(i => ({ code: i.code, qty: i.qty, item: '' })) } : null; }
+function misHead(){ // 머리줄: 사진에서 읽은 출하일·공장·패킹 (고친 값이 있으면 그것)
+  const st = misState;
   if(st.head) return st.head;
-  if(b) return { ship: b.ship, factory: b.factory, no: b.no };
-  const r = st.manual || st.read;
-  return { ship: r.date || st.read.date || '', factory: r.factory || st.read.factory || '', no: r.ct || st.read.ct || '' };
+  const r = st.read;
+  return { ship: r.date || '', factory: r.factory || '', no: r.ct || '' };
 }
 function misLines(){ const b = misBox(); return b ? b.lines.map(l => Object.assign({ qty: l.qty }, misItemOf(l.code, l.item))) : []; }
 function misNewPair(){
   const lines = misLines();
   const f = lines.length === 1 ? lines[0] : null;
-  return { fi: f ? 0 : -1, fromStyle: f ? f.style : '', fromSize: f ? f.size : '', fromCode: f ? f.code : '', fromQty: f ? String(f.qty) : '', to: '', toStyle: '', toSize: '', toCode: '', toQty: f ? String(f.qty) : '', toManual: false };
+  const ocrStyle = (!lines.length && misState && misState.read && misState.read.styles && misState.read.styles[0]) || ''; // QR을 못 읽었으면 라벨 글씨의 품번만 미리 채움
+  return { fi: f ? 0 : -1, fromStyle: f ? f.style : ocrStyle, fromSize: f ? f.size : '', fromCode: f ? f.code : '', fromQty: f ? String(f.qty) : '', to: '', toStyle: '', toSize: '', toCode: '', toQty: f ? String(f.qty) : '', toManual: false };
 }
 function misResetPairs(){ misState.pairs = [misNewPair()]; }
 function misToText(p){ return p.toStyle ? [p.toStyle, p.toSize].filter(Boolean).join(' ') : String(p.to || '').trim(); }
@@ -2025,15 +2027,9 @@ function misRender(){
   const readTxt = [r.factory ? '공장 ' + r.factory : '', r.ct ? 'C/T ' + r.ct : '', r.date ? '출하 ' + r.date : '', r.styles.length ? r.styles.slice(0, 2).join(', ') : ''].filter(Boolean).join(' · ') || '글씨를 거의 못 읽었어요';
   const facOn = st.manFac || h.factory;
   let x = `<div class="bu-card" style="border:3px solid #B91C1C">
-    <div style="display:flex;gap:10px;align-items:center"><img src="${st.thumb}" style="width:64px;height:64px;object-fit:cover;border-radius:10px"><div style="min-width:0"><div style="font-size:19px;font-weight:900;color:var(--text)">${esc(misShipText(h.ship) || '?')} 출하 ${esc(h.factory || '?')} 패킹 ${esc(h.no || '?')}</div><div class="hint" style="margin:0">${b ? `박스목록에서 찾음 · 입고 ${esc(md(b.inDate))}${b.lines.length > 1 ? ' · <b style="color:#92400E">합본</b>' : ''}` : esc(st.manual ? '직접 입력' : '읽은 글씨: ' + readTxt)}</div></div></div>`;
-  if(res.boxes.length > 1) x += `<div style="margin-top:8px;font-weight:900;font-size:13px">박스 후보 <span class="hint" style="font-weight:700">— 맞는 박스를 눌러주세요</span></div>` + res.boxes.slice(0, 3).map((bx, i) => `<div class="bo-box${i === st.pickBox ? ' on' : ''}" data-mbi="${i}" style="padding:7px 10px"><b style="font-size:14px">${esc(misShipText(bx.ship))} 출하 ${esc(bx.factory)} 패킹 ${esc(bx.no)}</b> <span class="hint" style="margin:0">${bx.lines.map(l => esc(misStyleOf(l.item) || l.code) + ' ' + fmt(l.qty)).join(' + ')}</span></div>`).join('');
-  if(!b) x += `<div style="margin-top:8px;font-weight:800;color:#B91C1C;font-size:13.5px">⚠ 박스목록에서 못 찾았어요 — 아래에서 공장 · 패킹 번호로 찾거나, 직접 적어주세요</div>`;
-  x += `<div style="margin-top:6px"><a href="#" id="miManT" style="font-size:13px;font-weight:800;color:#B91C1C">✍ 공장 · 패킹 번호로 찾기</a></div>
-    <div id="miMan" style="display:${st.showMan || !b ? '' : 'none'};margin-top:6px;border:1.5px dashed #94A3B8;border-radius:10px;padding:8px">
-      <div>${(res.factories || []).map(f => `<span class="bo-chip" data-mfac="${esc(f)}" style="border-color:#B91C1C;color:${facOn === f ? '#fff' : '#B91C1C'};${facOn === f ? 'background:#B91C1C' : ''}">${esc(f)}</span>`).join('')}</div>
-      <div style="display:flex;gap:8px;margin-top:8px"><input type="text" id="miCt" inputmode="numeric" placeholder="패킹(C/T) 번호" value="${esc(st.manCt || h.no || '')}" style="font-size:20px;font-weight:900;padding:8px"><button type="button" class="btn primary" id="miManGo" style="padding:8px 14px;background:#B91C1C">찾기</button></div>
-      ${!b ? `<div style="display:flex;gap:6px;margin-top:8px;align-items:center"><span class="hint" style="margin:0;white-space:nowrap">출하일</span><input type="text" id="miShip" placeholder="2026.11.17" value="${esc(h.ship || '')}" style="padding:7px;font-size:15px"><span class="hint" style="margin:0;white-space:nowrap">공장</span><input type="text" id="miFac" value="${esc(h.factory || '')}" style="padding:7px;font-size:15px;width:70px"></div>` : ''}
-    </div>`;
+    <div style="display:flex;gap:10px;align-items:center"><img src="${st.thumb}" style="width:64px;height:64px;object-fit:cover;border-radius:10px"><div style="min-width:0"><div style="font-size:19px;font-weight:900;color:var(--text)">${esc(misShipText(h.ship) || '?')} 출하 ${esc(h.factory || '?')} 패킹 ${esc(h.no || '?')}</div><div class="hint" style="margin:0">${b ? `사진 QR에서 품목 ${lines.length}개 읽음${lines.length > 1 ? ' · <b style="color:#92400E">합본</b>' : ''}` : '⚠ 품목 QR을 못 읽었어요 — 라벨 품목을 직접 적어주세요'} · ${esc(readTxt)}</div></div></div>
+    <div style="display:grid;grid-template-columns:auto 2.2fr auto 1fr auto 1fr;gap:5px;margin-top:8px;align-items:center"><span class="hint" style="margin:0">출하</span><input type="text" id="miShip" placeholder="2026.11.17" value="${esc(h.ship || '')}" style="padding:7px 5px;font-size:15px;width:100%;min-width:0"><span class="hint" style="margin:0">공장</span><input type="text" id="miFac" value="${esc(h.factory || '')}" style="padding:7px 5px;font-size:15px;width:100%;min-width:0"><span class="hint" style="margin:0">패킹</span><input type="text" id="miCt" inputmode="numeric" value="${esc(h.no || '')}" style="padding:7px 5px;font-size:15px;width:100%;min-width:0"></div>
+    <div class="hint" style="margin:2px 0 0">사진에서 읽은 값이에요 — 틀리면 여기서 고치면 돼요</div>`;
   st.pairs.forEach((p, i) => {
     x += `<div class="mi-pair">`;
     if(lines.length > 1) x += `<div class="hint" style="margin:0 0 4px;font-weight:800">합본 박스예요 — 잘못 들어간 품목을 눌러주세요</div>` + lines.map((l, j) => `<div class="bo-box" data-mfi="${i}:${j}" style="padding:7px 10px;margin-top:5px;${p.fi === j ? 'border-color:#B91C1C;background:#FEF2F2' : ''}"><b style="font-size:15px">${esc(l.style)} ${esc(l.size)} ${fmt(l.qty)}</b>${p.fi === j ? ' <span style="color:#B91C1C;font-weight:900;font-size:12px">✔ 선택</span>' : ''}</div>`).join('');
@@ -2063,7 +2059,6 @@ function misAc(box, list, onPick){
 }
 function misBind(){
   const st = misState, R = $('buResult');
-  R.querySelectorAll('[data-mbi]').forEach(el => el.onclick = () => { st.pickBox = Number(el.dataset.mbi); st.head = null; misResetPairs(); misRender(); });
   R.querySelectorAll('[data-mfi]').forEach(el => el.onclick = () => {
     const [i, j] = el.dataset.mfi.split(':').map(Number); const l = misLines()[j], p = st.pairs[i];
     p.fi = j; p.fromStyle = l.style; p.fromSize = l.size; p.fromCode = l.code; p.fromQty = String(l.qty); if(!p.toManual) p.toQty = String(l.qty);
@@ -2097,13 +2092,8 @@ function misBind(){
     el.addEventListener('blur', () => setTimeout(() => { if(box) box.style.display = 'none'; }, 150));
   });
   R.querySelectorAll('[data-mdel]').forEach(el => el.onclick = e => { e.preventDefault(); st.pairs.splice(Number(el.dataset.mdel), 1); misRender(); });
-  R.querySelectorAll('[data-mfac]').forEach(el => el.onclick = () => { st.manFac = el.dataset.mfac; st.manCt = $('miCt').value; st.showMan = true; if(!misBox()) st.head = Object.assign({}, misHead(), { factory: st.manFac }); misRender(); });
-  $('miManT').onclick = e => { e.preventDefault(); st.showMan = $('miMan').style.display === 'none'; $('miMan').style.display = st.showMan ? '' : 'none'; };
-  $('miManGo').onclick = () => { const ct = $('miCt').value.replace(/\D/g, ''); if(!ct){ $('miCt').focus(); return; } st.manCt = ct; st.showMan = true; misFind({ factory: st.manFac || misHead().factory || '', ct, date: '' }); };
-  if(!misBox()){
-    const hs = () => { st.head = { ship: $('miShip').value.trim(), factory: $('miFac').value.trim().toUpperCase(), no: $('miCt').value.replace(/\D/g, '') }; misRefreshPreview(); };
-    ['miShip', 'miFac', 'miCt'].forEach(id => { if($(id)) $(id).addEventListener('input', hs); });
-  }
+  { const hs = () => { st.head = { ship: $('miShip').value.trim(), factory: $('miFac').value.trim().toUpperCase(), no: $('miCt').value.replace(/\D/g, '') }; misRefreshPreview(); };
+    ['miShip', 'miFac', 'miCt'].forEach(id => { if($(id)) $(id).addEventListener('input', hs); }); }
   $('miAdd').onclick = () => { st.pairs.push(misNewPair()); misRender(); };
   $('miAgain').onclick = () => { misState = null; buPending = null; $('buResult').innerHTML = ''; $('buCamArea').style.display = ''; };
   $('miShare').onclick = misShare;
