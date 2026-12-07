@@ -633,6 +633,8 @@ function flushScanBuffer(){
   const lines = scanLineBuffer.map(l => String(l).trim()).filter(Boolean);
   scanLineBuffer = [];
   if(!lines.length) return;
+  // 12/07: 재발행 라벨·합본 박스 QR (첫 줄 "HB|공장|박스번호|출하일" + 품목 줄) → 박스번호 + 품목을 한 번에
+  { const hb = String(lines[0]).match(/^HB\|([^|]*)\|#?0*(\d{1,5})(?:\|(.*))?$/i); if(hb){ handleHbBoxQr(hb, lines.slice(1)); return; } }
   if(lines.length === 1){ handleSingleRaw(lines[0]); return; }
   const parts = parseLinesToParts(lines);
   if(boxMode){
@@ -649,6 +651,15 @@ function flushScanBuffer(){
   }
   if(!parts.length){ lines.forEach(l => handleSingleRaw(l)); return; }
   parts.forEach(p => processScan(p.qty > 1 ? p.code + p.qty : p.code));
+}
+function handleHbBoxQr(hb, rest){
+  const fac = String(hb[1] || '').toUpperCase(), no = hb[2], ship = normShip(hb[3] || '');
+  if(!boxMode || !packingListData.length){ showBanner('err', '박스 QR (재발행 라벨)', `${fac} ${no}번`, '박스 단위 검수 + 발주서현황(패킹리스트)을 연 상태에서 찍어주세요', '⚠️'); try{ playErrSound(); }catch(e){} return; }
+  ipResetBoxState();
+  const hasShip = ship && packingListData.some(p => p.boxNumber === no && p.shipDate === ship && (!fac || String(p.factory).toUpperCase() === fac));
+  handleBoxNumberScan(fac ? fac + '-' + no : no, hasShip ? ship : '');
+  const parts = parseLinesToParts(rest);
+  if(awaitingItemScanFor && parts.length) handleItemScanForBox(parts.map(p => p.code + p.qty).join(''));
 }
 let lastLocalScanAt = 0;
 scanInput.addEventListener('keydown', (e)=>{
@@ -708,6 +719,7 @@ function ipApply(ph){
   inboundExtras.slice(extrasBefore).forEach(x => { x.memo = (x.memo ? x.memo + ' · ' : '') + '📷 휴대폰 사진' + link; });
   const f2 = newly[0] ? lotLabel(newly[0]) : (fac || '');
   ipResetBoxState();
+  if(newly.length){ try{ lpQueue(newly[0], boxNo, ph); }catch(e){ console.warn('재발행 라벨 요청 실패(무시):', e); } }
   renderBoxItemsTable(); updateMiniStats();
   if(newly.length){
     const bad = newly.filter(p => p.verdict).length + (inboundExtras.length - extrasBefore);
@@ -716,6 +728,18 @@ function ipApply(ph){
   }
   showBanner('err', `📷 휴대폰 사진 ${boxNo}번 — 맞는 품목이 없어요${who}`, (ph.items || []).map(i => i.code + ' ' + i.qty).join(', ') + ' — 자동 기록됨', '📷');
   return { ok: false, msg: `${boxNo}번 — 품목이 패킹리스트와 다름 (자동 기록)` };
+}
+/* 12/07: 사진으로 체크된 박스 → 재발행 라벨(합본 QR 4×2cm)을 메인 컴퓨터 labelprint.html로 인쇄 요청
+   내용은 사진 글씨가 아니라 패킹리스트 그대로 (합본이면 그 박스 품목 전부) */
+function lpQueue(p0, boxNo, ph){
+  if(!gasWebhookUrl) return;
+  const lot = lotOf(p0);
+  const items = packingListData.filter(p => p.boxNumber === boxNo && lotOf(p) === lot)
+    .map(p => ({ code: p.code, qty: Number(p.matched ? (p.scanQty || p.qty) : p.qty) || 0 })).filter(x => x.code && x.qty > 0);
+  if(!items.length) return;
+  fetch(gasWebhookUrl, { method: 'POST', body: JSON.stringify({ type: 'labelPrintAdd', clientId: 'IP-' + ph.id, factory: p0.factory, boxNo, ship: p0.shipDate || '', items, src: '입고사진', who: ph.who || '' }) })
+    .then(r => r.json()).then(r => { if(r && r.ok && !r.duplicate) addLog(new Date().toLocaleTimeString('ko-KR', {hour12:false}), boxNo, true, `🏷 ${lotLabel(p0)} ${boxNo}번 재발행 라벨 → 메인 컴퓨터로 인쇄 요청`); })
+    .catch(() => {});
 }
 async function ipPoll(){
   if(ipBusy || !gasWebhookUrl || !boxMode || !packingListData.length) return;

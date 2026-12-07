@@ -66,14 +66,16 @@
   #buHead{background:#B45309;color:#fff;padding:12px 14px;display:flex;align-items:center;gap:10px;position:sticky;top:0;z-index:2}
   #buHead b{flex:1;font-size:17px}
   #buHead button{background:rgba(255,255,255,.18);color:#fff;border:none;border-radius:9px;padding:7px 12px;font-weight:800;font-family:inherit;font-size:14px}
-  .bu-stat{display:flex;gap:6px;padding:10px 12px 0}
-  .bu-stat div{flex:1;text-align:center;border-radius:10px;padding:5px 2px;font-weight:800;font-size:12.5px;cursor:pointer}
-  .bu-stat b{display:block;font-size:20px}
-  #buCam{position:relative;margin:10px 12px 0;border-radius:14px;overflow:hidden;background:#000;min-height:200px}
-  #buCam video{width:100%;display:block}
-  #buCam canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
-  #buCam .camtip{position:absolute;left:8px;right:8px;top:8px;background:rgba(0,0,0,.55);color:#fff;border-radius:9px;padding:6px 8px;font-size:12.5px;font-weight:700;text-align:center;pointer-events:none}
-  #buShot{display:block;margin:12px auto 0;width:78px;height:78px;border-radius:50%;background:#fff;border:6px solid #B45309;font-size:28px;cursor:pointer}
+  .bu-stat{display:flex;gap:6px;padding:8px 12px 0}
+  .bu-stat div{flex:1;text-align:center;border-radius:10px;padding:3px 2px;font-weight:800;font-size:12px;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:5px}
+  .bu-stat b{font-size:17px}
+  /* 12/07: 카메라 화면을 휴대폰 화면 높이에 맞춤 (세로로 길어서 찍기 버튼까지 내리면 화면이 가려지던 것) → 찍기 버튼은 카메라 위에 */
+  #buCamArea{position:relative}
+  #buCam{position:relative;margin:8px 12px 0;border-radius:14px;overflow:hidden;background:#000;height:min(calc(100vh - 128px), 150vw);height:min(calc(100dvh - 128px), 150vw);min-height:260px}
+  #buCam video{width:100%;height:100%;display:block;object-fit:cover}
+  #buCam canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none}
+  #buCam .camtip{position:absolute;left:8px;right:8px;top:8px;background:rgba(0,0,0,.55);color:#fff;border-radius:9px;padding:5px 8px;font-size:12px;font-weight:700;text-align:center;pointer-events:none}
+  #buShot{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);margin:0;width:76px;height:76px;border-radius:50%;background:rgba(255,255,255,.92);border:6px solid #B45309;font-size:28px;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.35);z-index:3}
   #buShot:disabled{opacity:.4}
   .mi-pair{border:2px solid var(--line);border-radius:12px;padding:9px 10px;margin-top:8px;background:#fff}
   .mi-ln{display:flex;align-items:center;gap:6px}.mi-ln .lb{width:34px;font-size:11.5px;font-weight:900;color:#64748B;flex:none}
@@ -1426,8 +1428,16 @@ async function buDel(id){ try{ const db = await buDb(); db.transaction(BU_STORE,
 // QR 내용 나누기: 숫자만 → 박스번호 · 품목코드(영숫자 11자리)+수량 줄들 → 품목
 function buParseCodes(codes){
   const nums = [], items = [];
+  let hb = null; // 12/07: 재발행 라벨·합본 박스 QR — 첫 줄 "HB|공장|박스번호|출하일" + 품목 줄 → QR 하나로 공장·번호·출하일·품목 다 앎
   (codes || []).forEach(c => {
     const v = String(c.rawValue || '').trim(); if(!v) return;
+    const hm = v.match(/^HB\|([^|\r\n]*)\|#?0*(\d{1,5})(?:\|([^\r\n]*))?(?:[\r\n]|$)/i);
+    if(hm){
+      const its = [];
+      v.split(/[\r\n]+/).slice(1).forEach(l => { const m = l.replace(/\s/g, '').toUpperCase().match(/^([A-Z0-9]{11})[X×*:]?(\d{1,4})$/); if(m) its.push({ code: m[1], qty: Number(m[2]) }); });
+      if(its.length && !hb) hb = { c, its, fac: String(hm[1] || '').toUpperCase(), no: hm[2], date: String(hm[3] || '').trim() };
+      return;
+    }
     if(/^\d{1,5}$/.test(v)){ nums.push(c); return; }
     const lines = v.split(/[\r\n]+|\s{2,}|,|;/).map(x => x.replace(/\s/g, '').toUpperCase()).filter(Boolean);
     const its = [];
@@ -1436,6 +1446,7 @@ function buParseCodes(codes){
   });
   const side = c => { const p = c.cornerPoints || []; return p.length >= 2 ? Math.hypot(p[1].x - p[0].x, p[1].y - p[0].y) : 0; };
   const center = c => { const p = c.cornerPoints || []; return p.length ? [p.reduce((a, q) => a + q.x, 0) / p.length, p.reduce((a, q) => a + q.y, 0) / p.length] : [0, 0]; };
+  if(hb) return { main: { c: hb.c, its: hb.its }, items: hb.its, boxNo: hb.no, hb, all: codes };
   let main = null; items.forEach(x => { if(!main || side(x.c) > side(main.c)) main = x; }); // 가장 큰 품목 QR (라벨 오른쪽 위)
   let num = null;
   if(main && nums.length){ const mc = center(main.c); let bd = 1e18; nums.forEach(n => { const nc = center(n); const d = Math.hypot(nc[0] - mc[0], nc[1] - mc[1]); if(d < bd){ bd = d; num = n; } }); }
@@ -1577,10 +1588,11 @@ async function buShoot(){
       r = buParseCodes(codes); srcForCrop = sm;
     }
     if(!r.items.length && buMode !== 'in'){ $('buTip').textContent = '⚠ 품목 QR을 못 찾았어요. 라벨이 화면에 다 들어오게 다시 찍어주세요'; if(navigator.vibrate) navigator.vibrate([80, 60, 80]); return; }
-    let fields = null; try{ fields = r.main && r.main.c && buCropFields(srcForCrop, r.main.c); }catch(e){}
+    let fields = null; try{ fields = !r.hb && r.main && r.main.c && buCropFields(srcForCrop, r.main.c); }catch(e){}
     const job = { id: 'C' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), at: Date.now(), boxNo: r.boxNo, items: r.items, mode: buMode,
       thumb: buThumb(full, W, H), fields: fields ? fields.toDataURL('image/jpeg', 0.85) : '', state: 'new', ocr: null, res: null, who: adjWho(),
       photo: buMode === 'in' ? (() => { const k = Math.min(1, 1280 / Math.max(W, H)); const c = document.createElement('canvas'); c.width = Math.round(W * k); c.height = Math.round(H * k); c.getContext('2d').drawImage(full, 0, 0, c.width, c.height); return c.toDataURL('image/jpeg', 0.72); })() : '' };
+    if(r.hb) job.ocr = { factory: r.hb.fac, ct: r.hb.no, date: r.hb.date }; // 박스 QR: 글씨 읽기 필요 없음
     if(navigator.vibrate) navigator.vibrate(60);
     buPending = job;
     $('buCamArea').style.display = 'none';
@@ -1782,7 +1794,7 @@ async function boShoot(){
     let qr = { items: [], boxNo: '' };
     try{ const eng = await getEngines(); for(const e of eng){ let codes = []; try{ codes = await e.det.detect(full); }catch(err){} const r = buParseCodes(codes); if(r.items.length || r.boxNo){ qr = r; break; } } }catch(e){}
     let text = '';
-    try{
+    if(!qr.hb) try{
       const w = await buOcr(); const img = boPrep(full, W, H);
       await w.setParameters({ tessedit_pageseg_mode: '11', tessedit_char_whitelist: '' });
       const r1 = await w.recognize(img); text = r1.data.text || '';
@@ -1790,6 +1802,7 @@ async function boShoot(){
       if(!p.ct || !p.factory || !p.date){ try{ $('boProg').textContent = '한 번 더 읽는 중…'; }catch(e){} await w.setParameters({ tessedit_pageseg_mode: '6' }); const r2 = await w.recognize(img); text += '\n' + (r2.data.text || ''); }
     }catch(e){ console.warn('글씨 읽기 실패', e); }
     const p = boParse(text);
+    if(qr.hb){ p.factory = qr.hb.fac; p.facCands = qr.hb.fac ? [qr.hb.fac] : []; p.ct = String(Number(qr.hb.no)); if(qr.hb.date) p.date = qr.hb.date; }
     boState = { thumb, read: p, qr, text: text.slice(0, 1500), pickBox: 0, pickSlip: '', res: null, manual: false };
     await boFind();
   }finally{ btn.disabled = false; }
@@ -1930,7 +1943,7 @@ async function misShoot(){
         for(const e of eng){ let codes = []; try{ codes = await e.det.detect(sm); }catch(err){} const r = buParseCodes(codes); if(r.items.length){ qr = r; srcForCrop = sm; break; } } }
     }catch(e){}
     let text = '', fieldRead = null;
-    try{
+    if(!qr.hb) try{
       const w = await buOcr();
       let fields = null; try{ fields = qr.main && qr.main.c && buCropFields(srcForCrop, qr.main.c); }catch(e){}
       if(fields){ await w.setParameters({ tessedit_pageseg_mode: '6', tessedit_char_whitelist: '' }); const ft = (await w.recognize(fields)).data.text || ''; fieldRead = buParseText(ft); text = ft; }
@@ -1945,6 +1958,7 @@ async function misShoot(){
       }
     }catch(e){ console.warn('글씨 읽기 실패', e); }
     const read = boParse(text);
+    if(qr.hb){ read.factory = qr.hb.fac; read.facCands = qr.hb.fac ? [qr.hb.fac] : []; read.ct = String(Number(qr.hb.no)); if(qr.hb.date) read.date = qr.hb.date; }
     if(fieldRead){ if(fieldRead.factory) { read.factory = fieldRead.factory; read.facCands = [fieldRead.factory].concat(read.facCands || []); } if(fieldRead.ct) read.ct = String(Number(fieldRead.ct)); if(fieldRead.date) read.date = fieldRead.date; }
     if(!read.ct && qr.boxNo) read.ct = String(Number(qr.boxNo));
     misState = { thumb, photo, read, qr, text: text.slice(0, 1500), res: null, pickBox: 0, pairs: [], manual: null, head: null };
