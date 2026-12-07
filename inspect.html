@@ -3684,8 +3684,9 @@ document.getElementById('exclusiveConfirmBtn').addEventListener('click', () => {
 
 /* ===================== 부분분배 (12/07) =====================
    검수기록 시트 "부분분배" 탭(업체명 | 품번 | 수량) = 오늘 입고분에서 이 업체에 최소 이만큼은 준다.
-   - 탭에 적힌 업체: 오늘 주문 합계(판매현황)가 적힌 수량보다 많으면 막음
-   - 탭에 없는 업체: 오늘 입고(재고조회에서 잡은 입고) − 부분분배 합계 = 남은 수량. 다른 업체 주문 합계가 남은 수량보다 많으면 막음
+   - 오늘 입고(재고조회에서 잡은 입고) − 부분분배 합계 = 남은 수량 → 남은 수량은 어느 업체든 가져갈 수 있음
+   - 남은 수량에서 가져가는 합계(탭에 없는 업체 주문 + 탭에 적힌 업체의 몫 넘은 만큼)가 남은 수량보다 많을 때만 막음
+     (막히는 건 남은 수량에서 가져가는 업체 전표만 · 몫 안에서만 가져가는 업체는 그대로 출고)
    막히면 [작업 시작] 없이 [전표 닫기]만 → e카운트 수정 → 판매현황 올리기 → 전표 다시 찍기. 분배 화면에서도 같은 전표는 ✋ 제외. */
 let partialAlloc = { exact: {}, prefix: [], inbound: {}, date: '' }, partialBlocking = false;
 function buildPartialIndex(data){
@@ -3734,6 +3735,9 @@ function partialDemand(gcode, curCanon, curCompany, curItems){
   return { by, names };
 }
 // items: [{code, qty}] → 막아야 할 품번 목록 [{code, short, html}]
+// 12/07 수정: 남은 수량(오늘 입고 − 부분분배 합계)은 누구든 가져갈 수 있음 — 부분분배 업체가 자기 몫보다 더 가져가는 것도 남은 수량에서.
+//   남은 수량에서 가져가는 합계 = 부분분배 없는 업체 주문 + 부분분배 업체의 몫 초과분 → 이게 남은 수량보다 많을 때만,
+//   남은 수량에서 가져가는 업체(지금 전표가 그 중 하나일 때) 전표를 막는다. 몫 안에서만 가져가는 부분분배 업체는 안 막음.
 function partialProblems(company, items, canon){
   const out = [], seen = {};
   if(!partialAlloc.prefix.length && !Object.keys(partialAlloc.exact).length) return out;
@@ -3743,24 +3747,23 @@ function partialProblems(company, items, canon){
     const g = partialGroupFor(it.code);
     if(!g || seen[g.code]) return; seen[g.code] = true;
     const dm = partialDemand(g.code, canon, company, items);
-    const mine = g.list.find(e => e.key === ck);
-    if(mine){
-      const tot = dm.by[ck] || 0;
-      if(tot > mine.qty) out.push({ code: g.code,
-        short: `${g.code} 부분분배 ${mine.qty}개 · 오늘 주문 ${tot}개`,
-        html: `<b>${escapeHtml(g.code)}</b> · 이 업체 오늘 주문 합계 <b>${tot}개</b><br><span style="color:#fed7aa">→ 부분분배 ${mine.qty}개 · <b>${tot - mine.qty}개 초과</b></span>` });
-      return;
-    }
+    const allocOf = k => { const e = g.list.find(x => x.key === k); return e ? (Number(e.qty) || 0) : null; };
     const allocSum = g.list.reduce((a, e) => a + (Number(e.qty) || 0), 0);
     const inbound = stale ? 0 : (Number(partialAlloc.inbound[g.code]) || 0);
     const remain = Math.max(0, inbound - allocSum);
-    let others = 0; const parts = [];
-    Object.keys(dm.by).forEach(k => { if(g.list.some(e => e.key === k)) return; others += dm.by[k]; parts.push(`${dm.names[k] || k} ${dm.by[k]}`); });
-    if(others > remain) out.push({ code: g.code,
-      short: `${g.code} 남은 ${remain}개 · 다른 업체 ${others}개`,
+    let use = 0; const parts = [];
+    Object.keys(dm.by).forEach(k => {
+      const a = allocOf(k), over = Math.max(0, dm.by[k] - (a || 0));
+      if(over <= 0) return;
+      use += over;
+      parts.push(`${dm.names[k] || k} ${over}${a !== null ? `(몫 ${a} 넘은 만큼)` : ''}`);
+    });
+    const myA = allocOf(ck), myOver = Math.max(0, (dm.by[ck] || 0) - (myA || 0));
+    if(use > remain && myOver > 0) out.push({ code: g.code,
+      short: `${g.code} 남은 ${remain}개 · 가져가는 합계 ${use}개`,
       html: `<b>${escapeHtml(g.code)}</b> · 오늘 입고 ${inbound}개 − 부분분배 ${allocSum}개 = 남은 <b>${remain}개</b>${inbound ? '' : ' <span style="color:#fde047">(오늘 입고가 재고조회에 아직 안 잡혔어요)</span>'}`
-        + `<br><span style="color:#fed7aa">→ 부분분배 없는 업체 주문 합계 <b>${others}개</b> · <b>${others - remain}개 초과</b></span>`
-        + `<br><span style="font-size:15px; opacity:0.9">부분분배: ${escapeHtml(g.list.map(e => `${e.company} ${e.qty}`).join(', '))} · 다른 업체: ${escapeHtml(parts.join(', '))}</span>` });
+        + `<br><span style="color:#fed7aa">→ 남은 수량에서 가져가는 합계 <b>${use}개</b> · <b>${use - remain}개 초과</b>${myA !== null ? ` (이 업체: 몫 ${myA}개 + ${myOver}개 더)` : ` (이 업체 ${myOver}개)`}</span>`
+        + `<br><span style="font-size:15px; opacity:0.9">남은 수량에서 가져가는 업체: ${escapeHtml(parts.join(', '))}<br>부분분배: ${escapeHtml(g.list.map(e => `${e.company} ${e.qty}`).join(', '))}</span>` });
   });
   return out;
 }
