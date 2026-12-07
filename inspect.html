@@ -574,6 +574,16 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   <button type="button" id="exclusiveConfirmBtn" tabindex="-1" style="margin-top:18px; padding:16px 44px; font-size:24px; font-weight:900; border:0; border-radius:14px; background:#fff; color:#991B1B; cursor:pointer;">확인했어요 · 작업 시작</button>
   <div id="exclusiveBlockedMsg" style="font-size:15px; margin-top:12px; min-height:20px; font-weight:800; color:#fde047;"></div>
 </div>
+<!-- 12/07: 부분분배 초과 — 막고, 판매현황 수정 후 다시 찍게 (작업 시작 버튼 없음) -->
+<div id="partialOverlay" style="display:none; position:fixed; inset:0; z-index:10000; background:rgba(124,45,18,0.96); color:#fff; flex-direction:column; align-items:center; justify-content:center; text-align:center; padding:28px;">
+  <div style="font-size:60px; line-height:1;">🚫</div>
+  <div style="font-size:32px; font-weight:900; margin-top:12px;">부분분배 수량을 넘었어요 · 이대로는 못 나가요</div>
+  <div id="partialDoc" style="font-size:20px; margin-top:10px; font-weight:700; color:#fde047;"></div>
+  <div id="partialList" style="margin-top:16px; max-height:50vh; overflow:auto; width:min(940px, 96vw); text-align:left; background:rgba(0,0,0,0.25); border-radius:14px; padding:12px 16px; font-size:19px; line-height:1.55;"></div>
+  <div style="font-size:18px; margin-top:14px; font-weight:800; background:rgba(255,255,255,0.12); border-radius:12px; padding:10px 16px;">e카운트에서 수량을 수정 → 판매현황 엑셀 올리기 → 전표를 다시 찍어주세요</div>
+  <button type="button" id="partialCloseBtn" tabindex="-1" style="margin-top:18px; padding:16px 44px; font-size:24px; font-weight:900; border:0; border-radius:14px; background:#fff; color:#9A3412; cursor:pointer;">전표 닫기</button>
+  <div id="partialBlockedMsg" style="font-size:15px; margin-top:12px; min-height:20px; font-weight:800; color:#fde047;"></div>
+</div>
 <style>
 .ex-tag{ display:block; margin-top:3px; font-size:12px; font-weight:900; color:#fff; background:#DC2626; border-radius:6px; padding:2px 6px; width:fit-content; }
 </style>
@@ -2588,6 +2598,12 @@ function isMispickConfirmQr(raw){
 // 막혀 있는 동안 스캐너로 들어온 입력: 처리하지 않고 경고만
 // raw: 방금 찍힌 값 (확인 QR인지 보려고 받음)
 function blockedByMispick(raw){
+  if(typeof partialBlocking !== 'undefined' && partialBlocking){
+    const m4 = document.getElementById('partialBlockedMsg');
+    if(m4) m4.textContent = '🚫 부분분배 초과 전표예요 — [전표 닫기]를 마우스로 눌러주세요';
+    try{ playErrSound(); }catch(e){}
+    return true;
+  }
   if(typeof exclusiveBlocking !== 'undefined' && exclusiveBlocking){
     const m3 = document.getElementById('exclusiveBlockedMsg');
     if(m3) m3.textContent = '⛔ [확인했어요]를 마우스로 먼저 눌러주세요';
@@ -3666,6 +3682,140 @@ document.getElementById('exclusiveConfirmBtn').addEventListener('click', () => {
   if(typeof focusInput === 'function') focusInput();
 });
 
+/* ===================== 부분분배 (12/07) =====================
+   검수기록 시트 "부분분배" 탭(업체명 | 품번 | 수량) = 오늘 입고분에서 이 업체에 최소 이만큼은 준다.
+   - 탭에 적힌 업체: 오늘 주문 합계(판매현황)가 적힌 수량보다 많으면 막음
+   - 탭에 없는 업체: 오늘 입고(재고조회에서 잡은 입고) − 부분분배 합계 = 남은 수량. 다른 업체 주문 합계가 남은 수량보다 많으면 막음
+   막히면 [작업 시작] 없이 [전표 닫기]만 → e카운트 수정 → 판매현황 올리기 → 전표 다시 찍기. 분배 화면에서도 같은 전표는 ✋ 제외. */
+let partialAlloc = { exact: {}, prefix: [], inbound: {}, date: '' }, partialBlocking = false;
+function buildPartialIndex(data){
+  const idx = { exact: {}, prefix: [], inbound: (data && data.inbound) || {}, date: (data && data.date) || '' }, pre = {};
+  ((data && data.list) || []).forEach(r => {
+    const code = String(r.code || '').trim().toUpperCase(), company = String(r.company || '').trim();
+    if(!code || !company) return;
+    const key = normalizeCompanyKey(company);
+    const bucket = code.length >= PRODUCT_CODE_LEN ? (idx.exact[code] = idx.exact[code] || []) : (pre[code] = pre[code] || []);
+    const hit = bucket.find(e => e.key === key);
+    if(hit) hit.qty += Number(r.qty) || 0; else bucket.push({ company, key, qty: Number(r.qty) || 0 });
+  });
+  idx.prefix = Object.keys(pre).sort((a, b) => b.length - a.length).map(p => ({ p, list: pre[p] }));
+  partialAlloc = idx;
+  try{ if(typeof window.__onExclusiveUpdated === 'function') window.__onExclusiveUpdated(); }catch(e){} // 분배 화면 다시 계산
+}
+function partialGroupFor(code){
+  const c = stripOrderCodeSuffix(String(code || '')).toUpperCase();
+  if(partialAlloc.exact[c]) return { code: c, list: partialAlloc.exact[c] };
+  const hit = partialAlloc.prefix.find(x => c.startsWith(x.p));
+  return hit ? { code: hit.p, list: hit.list } : null;
+}
+function partialCodeIn(gcode, code){
+  const c = stripOrderCodeSuffix(String(code || '')).toUpperCase();
+  return gcode.length >= PRODUCT_CODE_LEN ? c === gcode : c.startsWith(gcode);
+}
+function partialTodayYmd(){ const d = new Date(); return d.getFullYear() + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0'); }
+function partialKeyYmd(key){ const m = String(canonicalDocKeyJS(key) || '').match(/(\d{4})\/(\d{2})\/(\d{2})/); return m ? m[1] + m[2] + m[3] : ''; }
+function partialCompanyKey(company){ return normalizeCompanyKey(String(company || '').replace(/\s*\(도착보장\)\s*$/, '')); }
+// 오늘 판매현황에서 이 품번(계열) 업체별 주문 합계. 지금 전표가 오늘 날짜 판매현황에 없으면 그 전표 수량도 더함.
+function partialDemand(gcode, curCanon, curCompany, curItems){
+  const by = {}, names = {}, t = partialTodayYmd();
+  let curIn = false;
+  (salesCache || []).forEach(r => {
+    if(partialKeyYmd(r.key) !== t) return;
+    const qty = parseFloat(String(r.qty).replace(/,/g, '')) || 0;
+    if(!r.code || qty <= 0 || !partialCodeIn(gcode, r.code)) return;
+    const k = partialCompanyKey(r.company);
+    by[k] = (by[k] || 0) + qty; if(!names[k]) names[k] = String(r.company || '').replace(/\s*\(도착보장\)\s*$/, '');
+    if(curCanon && canonicalDocKeyJS(r.key) === curCanon) curIn = true;
+  });
+  if(!curIn && curItems){
+    const k = partialCompanyKey(curCompany);
+    curItems.forEach(it => { if(partialCodeIn(gcode, it.code)){ by[k] = (by[k] || 0) + (Number(it.qty) || 0); names[k] = names[k] || curCompany; } });
+  }
+  return { by, names };
+}
+// items: [{code, qty}] → 막아야 할 품번 목록 [{code, short, html}]
+function partialProblems(company, items, canon){
+  const out = [], seen = {};
+  if(!partialAlloc.prefix.length && !Object.keys(partialAlloc.exact).length) return out;
+  const ck = partialCompanyKey(company);
+  const stale = partialAlloc.date && partialAlloc.date.replace(/-/g, '') !== partialTodayYmd();
+  (items || []).forEach(it => {
+    const g = partialGroupFor(it.code);
+    if(!g || seen[g.code]) return; seen[g.code] = true;
+    const dm = partialDemand(g.code, canon, company, items);
+    const mine = g.list.find(e => e.key === ck);
+    if(mine){
+      const tot = dm.by[ck] || 0;
+      if(tot > mine.qty) out.push({ code: g.code,
+        short: `${g.code} 부분분배 ${mine.qty}개 · 오늘 주문 ${tot}개`,
+        html: `<b>${escapeHtml(g.code)}</b> · 이 업체 오늘 주문 합계 <b>${tot}개</b><br><span style="color:#fed7aa">→ 부분분배 ${mine.qty}개 · <b>${tot - mine.qty}개 초과</b></span>` });
+      return;
+    }
+    const allocSum = g.list.reduce((a, e) => a + (Number(e.qty) || 0), 0);
+    const inbound = stale ? 0 : (Number(partialAlloc.inbound[g.code]) || 0);
+    const remain = Math.max(0, inbound - allocSum);
+    let others = 0; const parts = [];
+    Object.keys(dm.by).forEach(k => { if(g.list.some(e => e.key === k)) return; others += dm.by[k]; parts.push(`${dm.names[k] || k} ${dm.by[k]}`); });
+    if(others > remain) out.push({ code: g.code,
+      short: `${g.code} 남은 ${remain}개 · 다른 업체 ${others}개`,
+      html: `<b>${escapeHtml(g.code)}</b> · 오늘 입고 ${inbound}개 − 부분분배 ${allocSum}개 = 남은 <b>${remain}개</b>${inbound ? '' : ' <span style="color:#fde047">(오늘 입고가 재고조회에 아직 안 잡혔어요)</span>'}`
+        + `<br><span style="color:#fed7aa">→ 부분분배 없는 업체 주문 합계 <b>${others}개</b> · <b>${others - remain}개 초과</b></span>`
+        + `<br><span style="font-size:15px; opacity:0.9">부분분배: ${escapeHtml(g.list.map(e => `${e.company} ${e.qty}`).join(', '))} · 다른 업체: ${escapeHtml(parts.join(', '))}</span>` });
+  });
+  return out;
+}
+async function refreshPartialAlloc(timeoutMs){
+  if(!gasWebhookUrl) return false;
+  try{
+    const res = await fetchWithTimeout(gasWebhookUrl + '?action=getPartialAlloc', {}, timeoutMs || 8000);
+    const r = await res.json();
+    if(r && r.ok && Array.isArray(r.list)){ buildPartialIndex(r); idbSet('partialAlloc', r).catch(()=>{}); return true; }
+  }catch(err){ console.warn('부분분배 목록 받기 실패(이전 목록 사용):', err); }
+  return false;
+}
+(async function(){ try{ const saved = await idbGet('partialAlloc'); if(saved && Array.isArray(saved.list)) buildPartialIndex(saved); }catch(e){} })();
+setTimeout(() => refreshPartialAlloc(30000), 3500);
+setInterval(() => refreshPartialAlloc(), 5 * 60 * 1000);
+function showPartialBlock(company, docKey, probs){
+  items.forEach(it => { if(probs.some(p => partialCodeIn(p.code, it.code)) && !(it.exNote || '').includes('부분분배')) it.exNote = (it.exNote ? it.exNote + ' · ' : '') + '부분분배 초과'; });
+  try{ renderTable(); }catch(e){}
+  document.getElementById('partialDoc').textContent = `${docKey || ''} · ${company || ''}`;
+  document.getElementById('partialList').innerHTML = probs.map(p => `<div style="padding:8px 0; border-bottom:1px solid rgba(255,255,255,0.15)">${p.html}</div>`).join('');
+  document.getElementById('partialBlockedMsg').textContent = '';
+  document.getElementById('partialOverlay').style.display = 'flex';
+  if(!partialBlocking){
+    partialBlocking = true;
+    try{ addScreenOnlyLog('🚫 부분분배 초과', `${probs.map(p => p.short).join(' / ')} → 판매현황 수정 후 다시`, '🚫'); }catch(e){}
+    setTimeout(() => { try{ playErrSound(); speakKorean('부분분배 수량을 넘었어요. 수정해서 다시 찍어주세요'); }catch(e){} }, 500);
+  }
+}
+function closePartialBlock(clearDoc){
+  document.getElementById('partialOverlay').style.display = 'none';
+  partialBlocking = false;
+  if(clearDoc){
+    try{ if(exclusiveBlocking){ document.getElementById('exclusiveOverlay').style.display = 'none'; exclusiveBlocking = false; } }catch(e){}
+    try{ loadItems([]); currentDocumentKey = ''; }catch(e){}
+  }
+}
+// 전표 불러올 때: 받아둔 목록으로 바로 확인 → 최신 목록(입고 수량)이 오면 같은 전표일 때 다시 확인
+function checkPartialOnLoad(company, docKey){
+  const loadedKey = currentDocumentKey;
+  const run = () => {
+    if(currentDocumentKey !== loadedKey || !items.length) return;
+    const canon = canonicalDocKeyJS(docKey);
+    const probs = partialProblems(company, items.map(it => ({ code: it.code, qty: it.orderQty })), canon);
+    if(probs.length) showPartialBlock(company, docKey, probs);
+    else if(partialBlocking){ closePartialBlock(false); try{ addScreenOnlyLog('✅ 부분분배', '최신 입고 기준으로 문제없어요 → 작업 계속', '✅'); }catch(e){} }
+  };
+  run();
+  if(sortReplaying) return; // 분배 화면이 넘기는 중엔 받아둔 목록으로 한 번만 확인
+  refreshPartialAlloc(8000).then(ok => { if(ok && !sortReplaying) run(); });
+}
+document.getElementById('partialCloseBtn').addEventListener('click', () => {
+  closePartialBlock(true);
+  if(typeof focusInput === 'function') focusInput();
+});
+
 /* ===================== 수선품 (10/28) =====================
    재고 화면에 올린 수선창고 재고(남은 수량)를 받아두고, 전표를 불러올 때 주문 품목 중 수선품에 남은 게 있으면 한 번 알려준다.
    그 품목의 이번 출고분은 검수완료 때 서버가 수선품에서 뺀다 (repairUse). 3분마다 + 전표 불러올 때마다 새로 받는다. */
@@ -4194,6 +4344,7 @@ async function processDocumentLookup(raw){
       showWorkerReminderBanner(); // 전표를 처음 불러온 직후(작업자 아직 없음)라서 크게 알림
     }
     try{ checkExclusiveOnLoad(data.company, data.key || raw); }catch(e){ console.warn('완전분배 확인 실패(무시):', e); }
+    try{ checkPartialOnLoad(data.company, data.key || raw); }catch(e){ console.warn('부분분배 확인 실패(무시):', e); }
     try{ checkRepairOnLoad(data.key || raw, data.company); }catch(e){ console.warn('수선품 확인 실패(무시):', e); }
     try{ preloadBoxCandidates(); }catch(e){ console.warn('박스 목록 받기 실패(무시):', e); }
     try{ if(window.coOnDocLoaded) window.coOnDocLoaded(); }catch(e){ console.warn('같이 검수 확인 실패(무시):', e); } // 11/25: 같이 검수
@@ -7422,7 +7573,8 @@ const videoRec = (function(){
         { const zm = String(zone).trim().match(/^[A-Za-zＡ-Ｚａ-ｚ]+/); if(zm) zone = zm[0].toUpperCase(); }
         const big = items.filter(i => i.qty >= BOX_QTY);
         let exCut = []; try{ exCut = exCutText(g.company, items); }catch(e){}
-        docs.push({ canon: g.canon, key: g.key, company: g.company, zone, items, total, sku: items.length, big, exCut, ps: !!ps });
+        let pt = ''; try{ const pp = partialProblems(g.company, items, g.canon); if(pp.length) pt = pp.map(p => p.short).join(' / '); }catch(e){}
+        docs.push({ canon: g.canon, key: g.key, company: g.company, zone, items, total, sku: items.length, big, exCut, ps: !!ps, pt });
         return;
       }
       if(total < 1 || total > MAX_QTY) return; // 11/16: 1~9개 소량도 목록에 (탭으로 구분)
@@ -7436,6 +7588,7 @@ const videoRec = (function(){
         exCut = exCutText(g.company, items);
         if(exCut.length){ exLeft = items.reduce((a, it) => a + exAllowed(g.company, it.code, it.qty), 0); if(exLeft <= 0) ex = '완전분배 — 이 업체로 나갈 품목이 없어요'; }
       }
+      if(!ex && !lock){ try{ const pp = partialProblems(g.company, items, g.canon); if(pp.length) ex = '🚫 부분분배 초과 (' + pp.map(p => p.short).join(' / ') + ') → 판매현황 수정 필요'; }catch(e){} }
       let zone = ''; try{ zone = guessZoneForCompany(g.company) || ''; }catch(e){}
       { const zm = String(zone).trim().match(/^[A-Za-zＡ-Ｚａ-ｚ]+/); if(zm) zone = zm[0].toUpperCase(); } // 11/30: 분배 화면은 배송구역 앞 영문만 (A3·A-2·A3번 → A) · 영문으로 시작 안 하면 그대로
       out.push({ canon: g.canon, key: g.key, company: g.company, zone, items, total, sku: items.length, lock, ex, small: total < MIN_QTY, exCut, exLeft });
@@ -7576,7 +7729,7 @@ const videoRec = (function(){
     $('sortPickInfo').textContent = salesCache ? `50개 이상 전표 ${docCands.length}장 · 분배 칸에는 안 들어가요 — 골라서 출력하면 전표마다 한 장씩 (QR = 전표 QR → 검수 화면에서 찍으면 그 전표 검수 시작) · 판매현황 ${salesCacheFetchedAt ? new Date(salesCacheFetchedAt).toLocaleTimeString('ko-KR',{hour12:false}) : ''} 기준` : '판매현황을 받는 중…';
     $('sortCandBody').innerHTML = list.map(c => {
       const on = docSel.indexOf(c.canon) !== -1;
-      const why = (c.big.length ? `<span class="dwhy dw-big">📦 박스째 ${c.big.length === 1 ? escapeHtml(c.big[0].code) + ' ' + c.big[0].qty + '개' : c.big.length + '품목'}</span>` : '') + (c.exCut.length ? `<span class="dwhy dw-ex">완전분배 ${c.exCut.length}품목 제외</span>` : '') + (c.ps ? '<span class="dwhy" style="background:#E2E8F0;color:#334155">피킹 시작됨</span>' : '');
+      const why = (c.big.length ? `<span class="dwhy dw-big">📦 박스째 ${c.big.length === 1 ? escapeHtml(c.big[0].code) + ' ' + c.big[0].qty + '개' : c.big.length + '품목'}</span>` : '') + (c.exCut.length ? `<span class="dwhy dw-ex">완전분배 ${c.exCut.length}품목 제외</span>` : '') + (c.pt ? `<span class="dwhy dw-ex" title="${escapeHtml(c.pt)}">🚫 부분분배 초과 · 판매현황 수정 필요</span>` : '') + (c.ps ? '<span class="dwhy" style="background:#E2E8F0;color:#334155">피킹 시작됨</span>' : '');
       return `<tr class="dcand ${on ? 'dsel' : ''}" data-canon="${escapeHtml(c.canon)}" style="cursor:pointer"><td><input type="checkbox" ${on ? 'checked' : ''} tabindex="-1"></td><td>🧾</td><td>${escapeHtml(c.key)}</td><td>${escapeHtml(c.company)}</td><td>${shipCell(c)}</td><td>${zoneCell(c)}</td><td>${c.sku}</td><td><b>${c.total}</b></td><td>${why}${docPrinted[c.canon] ? ` <span class="dprt">✔ 출력됨 ${escapeHtml(docPrinted[c.canon])}</span>` : ''}</td></tr>`;
     }).join('') || `<tr><td colspan="9" class="muted" style="padding:16px">지금 50개 이상 전표가 없어요</td></tr>`;
     $('sortCandBody').querySelectorAll('tr.dcand').forEach(tr => tr.onclick = () => toggleDocSel(tr.getAttribute('data-canon')));
@@ -9430,6 +9583,12 @@ const videoRec = (function(){
       if(canonicalDocKeyJS(currentDocumentKey) !== canon || !items.length) throw new Error('전표를 불러오지 못했어요');
       // 11/30: 완전분배 경고창은 닫고, 배분 없는 품목은 빼고(배분 수량 넘는 건 배분 수량까지만) 나머지를 기록
       try{ if(exclusiveBlocking){ document.getElementById('exclusiveOverlay').style.display = 'none'; exclusiveBlocking = false; } }catch(e){}
+      // 12/07: 부분분배 초과면 넘기지 않음 (판매현황 고친 뒤 [🔄 새 판매현황으로])
+      if(partialBlocking){
+        const pmsg = (document.getElementById('partialList').innerText || '').split('\n')[0];
+        closePartialBlock(true);
+        throw new Error('부분분배 초과 — ' + pmsg + ' → 판매현황 수정 후 아래 [🔄 새 판매현황으로]');
+      }
       // 판매현황이 바뀌었는지 확인 (찍은 수량과 주문 수량이 다르면 넘기지 않음)
       const need = {}; items.forEach(it => need[it.code] = (need[it.code] || 0) + it.orderQty);
       const cutNow = {};
@@ -9486,7 +9645,7 @@ const videoRec = (function(){
       }
       if(!items.every(it => it.scannedQty >= it.orderQty)){
         const short = items.filter(it => it.scannedQty < it.orderQty).map(it => `${it.code} ${it.scannedQty}/${it.orderQty}`);
-        const why = (typeof mispickBlocking !== 'undefined' && mispickBlocking) ? ' · 경고창 잠김' : (exclusiveBlocking ? ' · 완전분배 잠김' : '');
+        const why = (typeof mispickBlocking !== 'undefined' && mispickBlocking) ? ' · 경고창 잠김' : (exclusiveBlocking ? ' · 완전분배 잠김' : (partialBlocking ? ' · 부분분배 초과' : ''));
         try{ if(mispickBlocking) confirmMispick(); }catch(e){}
         throw new Error('검수 화면에서 수량이 다 차지 않았어요 (' + short.slice(0, 3).join(', ') + why + ')');
       }
@@ -9899,6 +10058,7 @@ const videoRec = (function(){
       if(typeof mispickBlocking !== 'undefined' && mispickBlocking) return true;
       if(typeof docSwitchBlocking !== 'undefined' && docSwitchBlocking) return true;
       if(typeof exclusiveBlocking !== 'undefined' && exclusiveBlocking) return true;
+      if(typeof partialBlocking !== 'undefined' && partialBlocking) return true;
       if(typeof boxChoiceBlocking !== 'undefined' && boxChoiceBlocking) return true;
       if(document.querySelector('.overlay.show, #shortListOverlay.show, #kakaoConfirmOverlay.show, #boxChoiceOverlay.show, #pasteOverlay.show, #confirmOverlay.show')) return true;
     }catch(e){}

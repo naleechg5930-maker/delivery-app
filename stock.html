@@ -75,6 +75,15 @@
   #buCam .camtip{position:absolute;left:8px;right:8px;top:8px;background:rgba(0,0,0,.55);color:#fff;border-radius:9px;padding:6px 8px;font-size:12.5px;font-weight:700;text-align:center;pointer-events:none}
   #buShot{display:block;margin:12px auto 0;width:78px;height:78px;border-radius:50%;background:#fff;border:6px solid #B45309;font-size:28px;cursor:pointer}
   #buShot:disabled{opacity:.4}
+  .mi-pair{border:2px solid var(--line);border-radius:12px;padding:9px 10px;margin-top:8px;background:#fff}
+  .mi-ln{display:flex;align-items:center;gap:6px}.mi-ln .lb{width:34px;font-size:11.5px;font-weight:900;color:#64748B;flex:none}
+  .mi-ln input{flex:1;min-width:0;font-size:16px;font-weight:800;padding:8px;border:2px solid #CBD5E1;border-radius:9px}
+  .mi-ln input.q{flex:none;width:62px;text-align:center;font-size:18px;font-weight:900;border-color:#B91C1C}
+  .mi-ln input.q.follow{border-color:#CBD5E1;background:#F8FAFC}
+  .mi-ln .fx{flex:1;min-width:0;font-size:16px;font-weight:900;padding:8px;border-radius:9px;background:#F1F5F9;color:#334155}
+  .mi-ac{border:1px solid #CBD5E1;border-radius:9px;margin:4px 0 0 40px;background:#fff;box-shadow:0 4px 12px rgba(0,0,0,.1);max-height:220px;overflow:auto}
+  .mi-ac div{padding:8px 9px;border-bottom:1px solid #EEF0F4;font-size:14px;cursor:pointer}.mi-ac div:last-child{border:0}.mi-ac small{color:#64748B}
+  .mi-pre{background:#FFFBEB;border:2px solid #FCD34D;border-radius:12px;padding:10px 12px;font-size:15px;line-height:1.55;white-space:pre-wrap;font-weight:800;color:var(--text);margin-top:8px}
   .bo-box{border:2px solid var(--line);border-radius:12px;padding:9px 11px;margin-top:7px;cursor:pointer;background:#fff}
   .bo-box.on{border-color:#1E3A8A;background:#EFF6FF}.bo-box.out{opacity:.55}
   .bo-box b{font-size:16px;color:var(--text)}.bo-box .l{font-size:13px;color:#334155;margin-top:2px;line-height:1.45}
@@ -218,10 +227,11 @@
       <input type="file" id="photoInput" accept="image/*" capture="environment" style="display:none">
       <button type="button" class="btn ghost" id="refreshBtn" aria-label="새로고침" style="padding:12px 12px">⟳</button>
     </div>
-    <div class="row" style="margin-top:8px;gap:8px">
+    <div style="margin-top:8px;display:grid;grid-template-columns:1fr 1fr;gap:8px">
       <button type="button" class="btn" id="buOpen" style="flex:1;min-width:0;background:#B45309;color:#fff;border:none;padding:13px 6px;font-size:15.5px;font-weight:900">📦 박스사용</button>
       <button type="button" class="btn" id="boOpen" style="flex:1;min-width:0;background:#1E3A8A;color:#fff;border:none;padding:13px 4px;font-size:15.5px;font-weight:900" title="바코드가 망가진 박스를 검수 중 전표로 통째로 내보낼 때 — 라벨 글씨를 읽어요">🚚 박스출고</button>
       <button type="button" class="btn" id="ipOpen" style="flex:1;min-width:0;background:#0F766E;color:#fff;border:none;padding:13px 6px;font-size:15.5px;font-weight:900">📷 입고사진</button>
+      <button type="button" class="btn" id="miOpen" style="flex:1;min-width:0;background:#B91C1C;color:#fff;border:none;padding:13px 6px;font-size:15.5px;font-weight:900" title="마대 라벨과 다른 상품이 들어 있을 때 — 구매팀 오입고 공유방으로 보낼 내용을 만들어요">⚠ 오입고</button>
     </div>
     <div id="findStatus"></div>
   </div>
@@ -1487,21 +1497,22 @@ let buStream = null, buTrack = null, buVideo = null, buTimer = null, buLast = nu
 let buMode = 'use', ipTimer = null;
 const BU_MODE = {
   use: { title: '📦 박스사용', color: '#B45309', list: '오늘 박스사용', foot: '찍은 건 이 휴대폰에 먼저 저장돼요. 인터넷이 끊기거나 화면을 닫아도, 다시 열면 이어서 저장돼요. 재고 수량에는 아직 영향이 없어요.' },
+  mis: { title: '⚠ 오입고', color: '#B91C1C', list: '오늘 오입고', foot: '마대 라벨과 다른 상품이 들어 있을 때 써요. 라벨을 찍으면 첫 줄(라벨 품목)이 들어가고, 잘못된 수량과 실제 들어 있던 품목만 적으면 "구매팀 오입고 공유방"으로 보낼 내용이 만들어져요. 보낸 내역은 "오입고" 탭에 쌓여요.' },
   out: { title: '🚚 박스출고', color: '#1E3A8A', list: '오늘 박스출고', foot: '바코드가 망가진 박스를 검수 중 전표로 통째로 내보낼 때 써요. 라벨 글씨(Factory · C/T No. · Shipment date · 품번)를 읽어 박스를 찾고, 고른 전표를 연 노트북 검수 화면에 몇 초 안에 박스출고로 들어가요. 검수완료하면 그 박스는 출고 처리돼요.' },
   in: { title: '📷 입고사진', color: '#0F766E', list: '오늘 입고사진', foot: '입고 찍다가 바코드가 안 찍히는 마대를 찍으면, 노트북 입고프로그램이 10초 안에 받아서 그 박스를 체크해요 (노트북에 그날 패킹리스트가 열려 있어야 해요). 사진은 드라이브 "입고사진" 폴더에 보관돼요.' }
 };
 async function buOpenPanel(mode){
-  buMode = mode === 'in' ? 'in' : mode === 'out' ? 'out' : 'use';
+  buMode = mode === 'in' ? 'in' : mode === 'out' ? 'out' : mode === 'mis' ? 'mis' : 'use';
   const M = BU_MODE[buMode];
   $('buTitle').textContent = M.title; $('buHead').style.background = M.color; $('buShot').style.borderColor = M.color; $('buFoot').textContent = M.foot;
   buServer = []; buFilterBad = false; boState = null;
-  $('buStWait').lastChild.textContent = buMode === 'out' ? '노트북 대기' : '처리 중';
+  $('buStWait').lastChild.textContent = buMode === 'out' ? '노트북 대기' : buMode === 'mis' ? '보내기 대기' : '처리 중'; misState = null;
   if(scanning) await stopCamera();
   $('buWrap').classList.remove('hidden');
-  clearInterval(ipTimer); if(buMode === 'in' || buMode === 'out') ipTimer = setInterval(buLoadServer, buMode === 'out' ? 8000 : 15000); // 노트북 반영 여부 새로 보기
+  clearInterval(ipTimer); if(buMode === 'in' || buMode === 'out' || buMode === 'mis') ipTimer = setInterval(buLoadServer, buMode === 'out' ? 8000 : 15000); // 노트북 반영 여부 새로 보기
   $('buName').value = adjWho(); $('buNameCard').style.display = adjWho() ? 'none' : ''; $('buWho').textContent = adjWho();
   $('buResult').innerHTML = ''; buPending = null; $('buCamArea').style.display = '';
-  $('buTip').textContent = buMode === 'out' ? '라벨 전체(Factory · C/T No. · Shipment date · 품번)가 화면에 크게, 반듯하게 들어오게 찍기 — 바코드가 망가져도 글씨로 찾아요' : '라벨 전체가 화면에 들어오게 · 품목 QR(초록) + 번호 QR(주황)이 보이면 찍기';
+  $('buTip').textContent = buMode === 'out' || buMode === 'mis' ? '라벨 전체(Factory · C/T No. · Shipment date · 품번)가 화면에 크게, 반듯하게 들어오게 찍기 — 바코드가 망가져도 글씨로 찾아요' : '라벨 전체가 화면에 들어오게 · 품목 QR(초록) + 번호 QR(주황)이 보이면 찍기';
   try{ if(navigator.wakeLock) buWake = await navigator.wakeLock.request('screen'); }catch(e){}
   buRender(); buStartCam(); buPump(); buLoadServer();
 }
@@ -1511,12 +1522,12 @@ async function buClosePanel(){
   buStream = null; buTrack = null; buVideo = null; $('buCam').querySelectorAll('video,canvas').forEach(x => x.remove());
   try{ if(buWake) await buWake.release(); }catch(e){} buWake = null;
   $('buWrap').classList.add('hidden');
-  boState = null;
+  boState = null; misState = null;
 }
 async function buStartCam(){
   const eng = await getEngines();
   const cam = $('buCam');
-  if(!eng.length && buMode !== 'out'){ $('buTip').textContent = 'QR 인식기를 못 불러왔어요 (인터넷 연결 확인 후 다시 열어주세요)'; return; } // 박스출고는 글씨로 읽으니 카메라만 있으면 됨
+  if(!eng.length && buMode !== 'out' && buMode !== 'mis'){ $('buTip').textContent = 'QR 인식기를 못 불러왔어요 (인터넷 연결 확인 후 다시 열어주세요)'; return; } // 박스출고는 글씨로 읽으니 카메라만 있으면 됨
   buVideo = document.createElement('video'); buVideo.setAttribute('playsinline', ''); buVideo.muted = true; buVideo.autoplay = true;
   const ov = document.createElement('canvas');
   cam.insertBefore(buVideo, cam.firstChild); cam.appendChild(ov);
@@ -1542,7 +1553,7 @@ async function buStartCam(){
       ov.width = cv.width; ov.height = cv.height;
       const g = ov.getContext('2d'); g.clearRect(0, 0, ov.width, ov.height); g.lineWidth = Math.max(3, ov.width / 200);
       (codes || []).forEach(c => { const p = c.cornerPoints || []; if(p.length < 4) return; g.strokeStyle = /^\d{1,5}$/.test(String(c.rawValue).trim()) ? '#F59E0B' : '#22C55E'; g.beginPath(); p.forEach((q, i) => i ? g.lineTo(q.x, q.y) : g.moveTo(q.x, q.y)); g.closePath(); g.stroke(); });
-      if(buMode === 'out'){ $('buTip').textContent = '라벨 전체(Factory · C/T No. · Shipment date · 품번)가 화면에 크게, 반듯하게 들어오게 찍기 — 바코드가 망가져도 글씨로 찾아요'; return; }
+      if(buMode === 'out' || buMode === 'mis'){ $('buTip').textContent = '라벨 전체(Factory · C/T No. · Shipment date · 품번)가 화면에 크게, 반듯하게 들어오게 찍기 — 바코드가 망가져도 글씨로 찾아요'; return; }
       $('buTip').textContent = buLast.items.length ? (buLast.boxNo ? `✔ ${buLast.boxNo}번 · ${buLast.items.map(x => x.code + ' ' + x.qty).join(' / ')} → 찍으세요` : '품목 QR ✔ · 번호 QR(오른쪽 아래)도 화면에 들어오게') : '라벨 전체가 화면에 들어오게 · 품목 QR(초록) + 번호 QR(주황)이 보이면 찍기';
     }catch(e){}
     finally{ busy = false; }
@@ -1551,6 +1562,7 @@ async function buStartCam(){
 async function buShoot(){
   if(!buVideo || !buVideo.videoWidth) return;
   if(buMode === 'out') return boShoot();
+  if(buMode === 'mis') return misShoot();
   const btn = $('buShot'); btn.disabled = true;
   try{
     const W = buVideo.videoWidth, H = buVideo.videoHeight;
@@ -1643,6 +1655,11 @@ async function buPump(){
 let buServer = [];
 async function buLoadServer(){
   try{
+    if(buMode === 'mis'){
+      const d = await getJson('action=getMisInbound');
+      if(d.ok){ misServer = (d.list || []).reverse(); misRenderList(); }
+      return;
+    }
     if(buMode === 'out'){
       const d = await getJson('action=getBoxOutPhotos');
       if(d.ok){ boServer = (d.list || []).reverse(); boRenderList(); }
@@ -1659,6 +1676,7 @@ async function buLoadServer(){
 }
 async function buRender(){
   if(buMode === 'out') return boRenderList();
+  if(buMode === 'mis') return misRenderList();
   const local = (await buAll()).filter(j => (j.mode || 'use') === buMode);
   const wait = local.filter(j => j.state !== 'done');
   const doneLocal = local.filter(j => j.state === 'done');
@@ -1711,6 +1729,7 @@ async function buRender(){
 $('buOpen').addEventListener('click', () => buOpenPanel('use'));
 $('ipOpen').addEventListener('click', () => buOpenPanel('in'));
 $('boOpen').addEventListener('click', () => buOpenPanel('out'));
+$('miOpen').addEventListener('click', () => buOpenPanel('mis'));
 $('buClose').addEventListener('click', buClosePanel);
 $('buShot').addEventListener('click', buShoot);
 $('buFilter').addEventListener('click', () => { buFilterBad = !buFilterBad; buRender(); });
@@ -1849,6 +1868,271 @@ function boRenderList(){
   if(!show.length){ $('buList').textContent = buFilterBad ? '확인 필요한 건이 없어요' : '아직 없어요'; return; }
   $('buList').innerHTML = show.slice(0, 60).map(r => `<div class="bu-row"><div style="flex:1;min-width:0"><b style="color:var(--text)">${esc(r.factory)}-${esc(r.no)} → ${esc(r.company)} -${esc(String(r.doc).split('-').pop())}</b>${!r.done ? '<span class="bu-tag bu-wait">📤 노트북 대기 (전표 열면 들어감)</span>' : /^✔/.test(r.result) ? '<span class="bu-tag bu-ok">✔ 노트북 반영</span>' : '<span class="bu-tag bu-bad">⚠ 반영 안 됨</span>'}
     <div>${esc(r.items)} · ${esc(r.at)} ${esc(r.who)}</div>${r.done && !/^✔/.test(r.result) ? `<div style="color:var(--err);font-weight:800">${esc(r.result)}</div>` : ''}</div></div>`).join('');
+}
+
+/* ---------- 12/07: ⚠ 오입고 — 마대 라벨을 찍으면 첫 줄(라벨 품목)이 들어가고, 잘못된 수량 + 실제 품목만 적으면
+   "26.11.17 출하 LL 패킹 1 / NT-8027-E2BA M 5 -> / NT-8027-E2BA L 5" 모양으로 만들어서
+   서버 "오입고" 탭에 한 줄(방이름 = 구매팀 오입고 공유방, 발송상태 = 대기) → 컴퓨터 카카오톡 자동발송이 보냄 ---------- */
+const MIS_ROOM = '구매팀 오입고 공유방';
+let misState = null, misServer = [], misCat = null;
+function misSizeOf(t){ const x = String(t || '').replace(/^.*\(\s*/, '').replace(/\s*\).*$/, '').trim(); const p = x.split(/\s*-\s*/); return (p[p.length - 1] || '').trim(); }
+function misStyleOf(t){ return String(t || '').replace(/\s*\(.*$/, '').trim(); }
+function misItemOf(code, fallbackText){ // 품목코드 → { style, size } (재고조회 품목명/규격 우선, 없으면 박스목록 글씨)
+  const it = stock && stock.items && stock.items[code];
+  if(it && (it.n || it.s)) return { style: String(it.n || code).trim(), size: misSizeOf(it.s), code };
+  return { style: misStyleOf(fallbackText) || code, size: misSizeOf(fallbackText), code };
+}
+function misCatalog(){
+  if(misCat && misCat.n === Object.keys((stock && stock.items) || {}).length) return misCat.list;
+  const list = [];
+  Object.keys((stock && stock.items) || {}).forEach(c => {
+    const it = stock.items[c]; if(!it || !it.n) return;
+    const sz = misSizeOf(it.s);
+    list.push({ code: c, style: String(it.n).trim(), size: sz, spec: String(it.s || ''), key: (String(it.n) + ' ' + sz + ' ' + c).toUpperCase().replace(/\s+/g, '') });
+  });
+  misCat = { n: Object.keys((stock && stock.items) || {}).length, list };
+  return list;
+}
+function misMatch(q){ // "8027 L", "e2ba xl", "NT-8027-E2BA M" 처럼 띄어 써도 — 사이즈 글자는 사이즈와 똑같아야 (L ≠ XL)
+  const toks = String(q || '').toUpperCase().split(/\s+/).filter(Boolean); if(!toks.length || toks.join('').length < 2) return [];
+  const out = [];
+  misCatalog().forEach(x => {
+    const st = x.style.toUpperCase().replace(/\s+/g, ''), sz = x.size.toUpperCase(), cd = x.code.toUpperCase();
+    let score = 0;
+    for(const t of toks){
+      if(sz && t === sz){ score += 3; continue; }
+      const i = st.indexOf(t); if(i !== -1){ score += 2 - Math.min(1, i / 10); continue; }
+      if(cd.indexOf(t) !== -1){ score += 1; continue; }
+      return;
+    }
+    out.push({ x, score });
+  });
+  return out.sort((a, b) => b.score - a.score || a.x.style.localeCompare(b.x.style) || a.x.size.localeCompare(b.x.size)).slice(0, 8).map(o => o.x);
+}
+function misShipText(d){ const m = String(d || '').match(/(\d{4})\D+(\d{1,2})\D+(\d{1,2})/); return m ? `${m[1].slice(2)}.${Number(m[2])}.${Number(m[3])}` : String(d || ''); }
+function misPhoto(src, W, H){ const k = Math.min(1, 1280 / Math.max(W, H)); const c = document.createElement('canvas'); c.width = Math.round(W * k); c.height = Math.round(H * k); c.getContext('2d').drawImage(src, 0, 0, c.width, c.height); return c.toDataURL('image/jpeg', 0.8); }
+async function misShoot(){
+  const btn = $('buShot'); btn.disabled = true;
+  try{
+    if(!adjWho()){ const n = $('buName').value.trim(); if(!n){ $('buNameCard').style.display = ''; $('buName').focus(); $('buName').style.borderColor = 'var(--err)'; return; } try{ localStorage.setItem('stockWho', n); }catch(e){} $('buWho').textContent = n; $('buNameCard').style.display = 'none'; }
+    const W = buVideo.videoWidth, H = buVideo.videoHeight;
+    const full = document.createElement('canvas'); full.width = W; full.height = H; full.getContext('2d').drawImage(buVideo, 0, 0);
+    if(navigator.vibrate) navigator.vibrate(60);
+    const thumb = buThumb(full, W, H), photo = misPhoto(full, W, H);
+    buPending = { mis: true }; $('buCamArea').style.display = 'none';
+    $('buResult').innerHTML = `<div class="bu-card" style="border:3px solid #B91C1C"><div style="display:flex;gap:12px;align-items:center"><img src="${thumb}" style="width:92px;height:92px;object-fit:cover;border-radius:10px"><div><div style="font-size:18px;font-weight:900;color:#B91C1C">⏳ 라벨 글씨 읽는 중…</div><div class="hint" id="boProg">3~8초 걸려요</div></div></div></div>`;
+    // 1) 라벨 QR이 살아 있으면 QR로 (품목코드+수량 → 박스 찾기), QR 옆 글씨 칸만 잘라서 공장·C/T·출하일 읽기
+    let qr = { items: [], boxNo: '' }, srcForCrop = full;
+    try{
+      const eng = await getEngines();
+      for(const e of eng){ let codes = []; try{ codes = await e.det.detect(full); }catch(err){} const r = buParseCodes(codes); if(r.items.length){ qr = r; break; } }
+      if(!qr.items.length){ const sm = document.createElement('canvas'), k = Math.min(1, 1600 / W); sm.width = Math.round(W * k); sm.height = Math.round(H * k); sm.getContext('2d').drawImage(full, 0, 0, sm.width, sm.height);
+        for(const e of eng){ let codes = []; try{ codes = await e.det.detect(sm); }catch(err){} const r = buParseCodes(codes); if(r.items.length){ qr = r; srcForCrop = sm; break; } } }
+    }catch(e){}
+    let text = '', fieldRead = null;
+    try{
+      const w = await buOcr();
+      let fields = null; try{ fields = qr.main && qr.main.c && buCropFields(srcForCrop, qr.main.c); }catch(e){}
+      if(fields){ await w.setParameters({ tessedit_pageseg_mode: '6', tessedit_char_whitelist: '' }); const ft = (await w.recognize(fields)).data.text || ''; fieldRead = buParseText(ft); text = ft; }
+      // 2) QR을 못 읽었거나 글씨 칸이 부족하면 사진 전체 글씨 읽기 (라벨이 작으면 잘 안 읽혀요 → 라벨을 화면 가득)
+      if(!qr.items.length || !fieldRead || !fieldRead.ct || !fieldRead.date){
+        try{ $('boProg').textContent = '라벨 전체 글씨 읽는 중…'; }catch(e){}
+        const img = boPrep(full, W, H);
+        await w.setParameters({ tessedit_pageseg_mode: '11', tessedit_char_whitelist: '' });
+        text += '\n' + ((await w.recognize(img)).data.text || '');
+        const p0 = boParse(text);
+        if(!p0.ct || !p0.factory || !p0.date){ await w.setParameters({ tessedit_pageseg_mode: '6' }); text += '\n' + ((await w.recognize(img)).data.text || ''); }
+      }
+    }catch(e){ console.warn('글씨 읽기 실패', e); }
+    const read = boParse(text);
+    if(fieldRead){ if(fieldRead.factory) { read.factory = fieldRead.factory; read.facCands = [fieldRead.factory].concat(read.facCands || []); } if(fieldRead.ct) read.ct = String(Number(fieldRead.ct)); if(fieldRead.date) read.date = fieldRead.date; }
+    if(!read.ct && qr.boxNo) read.ct = String(Number(qr.boxNo));
+    misState = { thumb, photo, read, qr, text: text.slice(0, 1500), res: null, pickBox: 0, pairs: [], manual: null, head: null };
+    await misFind();
+  }finally{ btn.disabled = false; }
+}
+async function misFind(manual){
+  const st = misState; if(!st) return;
+  const q = manual || st.read;
+  try{ $('boProg').textContent = '박스 찾는 중…'; }catch(e){}
+  let res;
+  try{ res = await postJsonRetry({ type: 'boxOutFind', factory: q.factory, facCands: manual ? [] : (st.read.facCands || []), text: manual ? '' : st.text, ct: q.ct, date: q.date, styles: manual ? [] : st.read.styles, codes: manual ? [] : st.read.codes, qrItems: st.qr.items, qrBoxNo: manual ? '' : st.qr.boxNo }); }
+  catch(e){ res = { ok: false, error: e.message }; }
+  if(!res || !res.ok) res = { ok: true, boxes: [], factories: [], slips: [], err: res && res.error };
+  if(misState !== st) return;
+  st.res = res; st.manual = manual || null; st.pickBox = 0; st.head = null;
+  misResetPairs(); misRender();
+}
+function misBox(){ const st = misState; return (st && st.res && st.res.boxes[st.pickBox]) || null; }
+function misHead(){ // 머리줄: 박스를 찾았으면 박스목록 기준, 못 찾았으면 읽은 글씨 / 직접 입력
+  const st = misState, b = misBox();
+  if(st.head) return st.head;
+  if(b) return { ship: b.ship, factory: b.factory, no: b.no };
+  const r = st.manual || st.read;
+  return { ship: r.date || st.read.date || '', factory: r.factory || st.read.factory || '', no: r.ct || st.read.ct || '' };
+}
+function misLines(){ const b = misBox(); return b ? b.lines.map(l => Object.assign({ qty: l.qty }, misItemOf(l.code, l.item))) : []; }
+function misNewPair(){
+  const lines = misLines();
+  const f = lines.length === 1 ? lines[0] : null;
+  return { fi: f ? 0 : -1, fromStyle: f ? f.style : '', fromSize: f ? f.size : '', fromCode: f ? f.code : '', fromQty: f ? String(f.qty) : '', to: '', toStyle: '', toSize: '', toCode: '', toQty: f ? String(f.qty) : '', toManual: false };
+}
+function misResetPairs(){ misState.pairs = [misNewPair()]; }
+function misToText(p){ return p.toStyle ? [p.toStyle, p.toSize].filter(Boolean).join(' ') : String(p.to || '').trim(); }
+function misText(){
+  const st = misState, h = misHead();
+  const head = `${misShipText(h.ship)} 출하 ${h.factory} 패킹 ${h.no}`.trim();
+  const body = st.pairs.filter(p => p.fromStyle && misToText(p)).map(p =>
+    `${[p.fromStyle, p.fromSize, p.fromQty].filter(x => String(x).trim() !== '').join(' ')} ->\n${[misToText(p), p.toQty].filter(x => String(x).trim() !== '').join(' ')}`);
+  return head + '\n' + body.join('\n\n');
+}
+function misProblems(){
+  const st = misState, h = misHead(), out = [];
+  if(!h.ship || !h.factory || !h.no) out.push('출하일 · 공장 · 패킹 번호를 확인해주세요');
+  st.pairs.forEach((p, i) => {
+    const n = st.pairs.length > 1 ? `${i + 1}번째: ` : '';
+    if(!p.fromStyle) out.push(n + '잘못 들어간 라벨 품목을 골라주세요');
+    else if(!(Number(p.fromQty) > 0)) out.push(n + '잘못된 수량을 넣어주세요');
+    if(!misToText(p)) out.push(n + '실제 들어 있던 품목을 적어주세요');
+    else if(!(Number(p.toQty) > 0)) out.push(n + '실제 수량을 넣어주세요');
+  });
+  return out;
+}
+function misRefreshPreview(){
+  const el = $('miPre'); if(!el) return;
+  el.textContent = misText();
+  const pr = misProblems(), b = $('miSend');
+  if(b) b.disabled = !!pr.length;
+  const pe = $('miProb'); if(pe) pe.textContent = pr.length ? '⚠ ' + pr[0] : '';
+}
+function misRender(){
+  const st = misState; if(!st) return;
+  const res = st.res, b = misBox(), lines = misLines(), h = misHead(), r = st.read;
+  const readTxt = [r.factory ? '공장 ' + r.factory : '', r.ct ? 'C/T ' + r.ct : '', r.date ? '출하 ' + r.date : '', r.styles.length ? r.styles.slice(0, 2).join(', ') : ''].filter(Boolean).join(' · ') || '글씨를 거의 못 읽었어요';
+  const facOn = st.manFac || h.factory;
+  let x = `<div class="bu-card" style="border:3px solid #B91C1C">
+    <div style="display:flex;gap:10px;align-items:center"><img src="${st.thumb}" style="width:64px;height:64px;object-fit:cover;border-radius:10px"><div style="min-width:0"><div style="font-size:19px;font-weight:900;color:var(--text)">${esc(misShipText(h.ship) || '?')} 출하 ${esc(h.factory || '?')} 패킹 ${esc(h.no || '?')}</div><div class="hint" style="margin:0">${b ? `박스목록에서 찾음 · 입고 ${esc(md(b.inDate))}${b.lines.length > 1 ? ' · <b style="color:#92400E">합본</b>' : ''}` : esc(st.manual ? '직접 입력' : '읽은 글씨: ' + readTxt)}</div></div></div>`;
+  if(res.boxes.length > 1) x += `<div style="margin-top:8px;font-weight:900;font-size:13px">박스 후보 <span class="hint" style="font-weight:700">— 맞는 박스를 눌러주세요</span></div>` + res.boxes.slice(0, 3).map((bx, i) => `<div class="bo-box${i === st.pickBox ? ' on' : ''}" data-mbi="${i}" style="padding:7px 10px"><b style="font-size:14px">${esc(misShipText(bx.ship))} 출하 ${esc(bx.factory)} 패킹 ${esc(bx.no)}</b> <span class="hint" style="margin:0">${bx.lines.map(l => esc(misStyleOf(l.item) || l.code) + ' ' + fmt(l.qty)).join(' + ')}</span></div>`).join('');
+  if(!b) x += `<div style="margin-top:8px;font-weight:800;color:#B91C1C;font-size:13.5px">⚠ 박스목록에서 못 찾았어요 — 아래에서 공장 · 패킹 번호로 찾거나, 직접 적어주세요</div>`;
+  x += `<div style="margin-top:6px"><a href="#" id="miManT" style="font-size:13px;font-weight:800;color:#B91C1C">✍ 공장 · 패킹 번호로 찾기</a></div>
+    <div id="miMan" style="display:${st.showMan || !b ? '' : 'none'};margin-top:6px;border:1.5px dashed #94A3B8;border-radius:10px;padding:8px">
+      <div>${(res.factories || []).map(f => `<span class="bo-chip" data-mfac="${esc(f)}" style="border-color:#B91C1C;color:${facOn === f ? '#fff' : '#B91C1C'};${facOn === f ? 'background:#B91C1C' : ''}">${esc(f)}</span>`).join('')}</div>
+      <div style="display:flex;gap:8px;margin-top:8px"><input type="text" id="miCt" inputmode="numeric" placeholder="패킹(C/T) 번호" value="${esc(st.manCt || h.no || '')}" style="font-size:20px;font-weight:900;padding:8px"><button type="button" class="btn primary" id="miManGo" style="padding:8px 14px;background:#B91C1C">찾기</button></div>
+      ${!b ? `<div style="display:flex;gap:6px;margin-top:8px;align-items:center"><span class="hint" style="margin:0;white-space:nowrap">출하일</span><input type="text" id="miShip" placeholder="2026.11.17" value="${esc(h.ship || '')}" style="padding:7px;font-size:15px"><span class="hint" style="margin:0;white-space:nowrap">공장</span><input type="text" id="miFac" value="${esc(h.factory || '')}" style="padding:7px;font-size:15px;width:70px"></div>` : ''}
+    </div>`;
+  st.pairs.forEach((p, i) => {
+    x += `<div class="mi-pair">`;
+    if(lines.length > 1) x += `<div class="hint" style="margin:0 0 4px;font-weight:800">합본 박스예요 — 잘못 들어간 품목을 눌러주세요</div>` + lines.map((l, j) => `<div class="bo-box" data-mfi="${i}:${j}" style="padding:7px 10px;margin-top:5px;${p.fi === j ? 'border-color:#B91C1C;background:#FEF2F2' : ''}"><b style="font-size:15px">${esc(l.style)} ${esc(l.size)} ${fmt(l.qty)}</b>${p.fi === j ? ' <span style="color:#B91C1C;font-weight:900;font-size:12px">✔ 선택</span>' : ''}</div>`).join('');
+    x += `<div class="mi-ln" style="margin-top:${lines.length > 1 ? 8 : 0}px"><span class="lb">라벨</span>${b ? `<span class="fx">${p.fi >= 0 ? esc((p.fromStyle + ' ' + p.fromSize).trim()) : '<span style="color:#94A3B8">위에서 고르기</span>'}</span>` : `<input type="text" data-mfrom="${i}" value="${esc([p.fromStyle, p.fromSize].filter(Boolean).join(' '))}" placeholder="라벨 품번 사이즈" autocomplete="off">`}<input class="q" type="text" inputmode="numeric" data-mfq="${i}" value="${esc(p.fromQty)}" title="잘못 들어간 수량"></div>
+      ${b ? '' : `<div class="mi-ac" data-macf="${i}" style="display:none"></div>`}
+      <div style="text-align:center;font-size:12px;font-weight:900;color:#B91C1C;margin:4px 0">↓ 실제로 들어 있던 상품${p.toManual ? '' : ' (수량은 위 숫자를 따라가요)'}</div>
+      <div class="mi-ln"><span class="lb">실제</span><input type="text" data-mto="${i}" value="${esc(misToText(p))}" placeholder="품번 치면 목록이 떠요 (예: 8027 L)" autocomplete="off"><input class="q${p.toManual ? '' : ' follow'}" type="text" inputmode="numeric" data-mtq="${i}" value="${esc(p.toQty)}"></div>
+      <div class="mi-ac" data-mac="${i}" style="display:none"></div>
+      ${st.pairs.length > 1 ? `<div style="text-align:right;margin-top:4px"><a href="#" data-mdel="${i}" style="font-size:12.5px;color:#64748B">이 줄 지우기</a></div>` : ''}
+    </div>`;
+  });
+  x += `<button type="button" class="btn ghost" id="miAdd" style="width:100%;margin-top:8px;border-style:dashed">+ 한 줄 더 (같은 마대에 잘못된 게 더 있으면)</button>
+    <div style="margin-top:12px;font-weight:900">보낼 내용 <span class="hint" style="font-weight:700">→ ${esc(MIS_ROOM)}</span></div>
+    <div class="mi-pre" id="miPre"></div><div id="miProb" style="color:#B91C1C;font-weight:800;font-size:13px;margin-top:4px"></div>
+    <button type="button" class="btn primary" id="miSend" style="width:100%;margin-top:10px;padding:14px;font-size:17px;background:#B91C1C">💬 ${esc(MIS_ROOM)}으로 보내기</button>
+    <div class="hint" style="margin:4px 0 0">"오입고" 탭에 저장되고, 컴퓨터의 카카오톡 자동발송이 가져가서 보내요 · 라벨 사진은 시트에 링크로 남아요</div>
+    <div style="display:flex;gap:8px;margin-top:8px"><button type="button" class="btn ghost" id="miShare" style="flex:1">📋 복사 · 직접 공유</button><button type="button" class="btn ghost" id="miAgain" style="flex:1">다시 찍기</button></div></div>`;
+  $('buResult').innerHTML = x;
+  misBind(); misRefreshPreview();
+}
+function misAc(box, list, onPick){
+  if(!box) return;
+  if(!list.length){ box.style.display = 'none'; box.innerHTML = ''; return; }
+  box.innerHTML = list.map((c, k) => `<div data-k="${k}"><b>${esc(c.style)} ${esc(c.size)}</b> <small>${esc(c.spec)} · ${esc(c.code)}</small></div>`).join('');
+  box.style.display = '';
+  box.querySelectorAll('[data-k]').forEach(d => d.addEventListener('mousedown', ev => { ev.preventDefault(); onPick(list[Number(d.dataset.k)]); }));
+}
+function misBind(){
+  const st = misState, R = $('buResult');
+  R.querySelectorAll('[data-mbi]').forEach(el => el.onclick = () => { st.pickBox = Number(el.dataset.mbi); st.head = null; misResetPairs(); misRender(); });
+  R.querySelectorAll('[data-mfi]').forEach(el => el.onclick = () => {
+    const [i, j] = el.dataset.mfi.split(':').map(Number); const l = misLines()[j], p = st.pairs[i];
+    p.fi = j; p.fromStyle = l.style; p.fromSize = l.size; p.fromCode = l.code; p.fromQty = String(l.qty); if(!p.toManual) p.toQty = String(l.qty);
+    misRender();
+  });
+  R.querySelectorAll('[data-mfq]').forEach(el => el.addEventListener('input', () => {
+    const i = Number(el.dataset.mfq), p = st.pairs[i]; p.fromQty = el.value.replace(/[^0-9]/g, ''); el.value = p.fromQty;
+    if(!p.toManual){ p.toQty = p.fromQty; const t = R.querySelector(`[data-mtq="${i}"]`); if(t) t.value = p.toQty; } // 아래 줄 수량은 위 숫자를 따라감
+    misRefreshPreview();
+  }));
+  R.querySelectorAll('[data-mtq]').forEach(el => el.addEventListener('input', () => {
+    const p = st.pairs[Number(el.dataset.mtq)]; p.toQty = el.value.replace(/[^0-9]/g, ''); el.value = p.toQty;
+    p.toManual = p.toQty !== String(p.fromQty); el.classList.toggle('follow', !p.toManual); misRefreshPreview();
+  }));
+  R.querySelectorAll('[data-mto]').forEach(el => {
+    const i = Number(el.dataset.mto), box = R.querySelector(`[data-mac="${i}"]`);
+    el.addEventListener('input', () => {
+      const p = st.pairs[i]; p.to = el.value; p.toStyle = ''; p.toSize = ''; p.toCode = '';
+      misAc(box, misMatch(el.value), c => { p.toStyle = c.style; p.toSize = c.size; p.toCode = c.code; p.to = (c.style + ' ' + c.size).trim(); el.value = p.to; box.style.display = 'none'; misRefreshPreview(); });
+      misRefreshPreview();
+    });
+    el.addEventListener('blur', () => setTimeout(() => { if(box) box.style.display = 'none'; }, 150));
+  });
+  R.querySelectorAll('[data-mfrom]').forEach(el => {
+    const i = Number(el.dataset.mfrom), box = R.querySelector(`[data-macf="${i}"]`);
+    el.addEventListener('input', () => {
+      const p = st.pairs[i]; const t = el.value.trim().split(/\s+/).filter(Boolean); p.fromSize = t.length > 1 ? t.pop() : ''; p.fromStyle = t.join(' '); p.fromCode = '';
+      misAc(box, misMatch(el.value), c => { p.fromStyle = c.style; p.fromSize = c.size; p.fromCode = c.code; el.value = (c.style + ' ' + c.size).trim(); box.style.display = 'none'; misRefreshPreview(); });
+      misRefreshPreview();
+    });
+    el.addEventListener('blur', () => setTimeout(() => { if(box) box.style.display = 'none'; }, 150));
+  });
+  R.querySelectorAll('[data-mdel]').forEach(el => el.onclick = e => { e.preventDefault(); st.pairs.splice(Number(el.dataset.mdel), 1); misRender(); });
+  R.querySelectorAll('[data-mfac]').forEach(el => el.onclick = () => { st.manFac = el.dataset.mfac; st.manCt = $('miCt').value; st.showMan = true; if(!misBox()) st.head = Object.assign({}, misHead(), { factory: st.manFac }); misRender(); });
+  $('miManT').onclick = e => { e.preventDefault(); st.showMan = $('miMan').style.display === 'none'; $('miMan').style.display = st.showMan ? '' : 'none'; };
+  $('miManGo').onclick = () => { const ct = $('miCt').value.replace(/\D/g, ''); if(!ct){ $('miCt').focus(); return; } st.manCt = ct; st.showMan = true; misFind({ factory: st.manFac || misHead().factory || '', ct, date: '' }); };
+  if(!misBox()){
+    const hs = () => { st.head = { ship: $('miShip').value.trim(), factory: $('miFac').value.trim().toUpperCase(), no: $('miCt').value.replace(/\D/g, '') }; misRefreshPreview(); };
+    ['miShip', 'miFac', 'miCt'].forEach(id => { if($(id)) $(id).addEventListener('input', hs); });
+  }
+  $('miAdd').onclick = () => { st.pairs.push(misNewPair()); misRender(); };
+  $('miAgain').onclick = () => { misState = null; buPending = null; $('buResult').innerHTML = ''; $('buCamArea').style.display = ''; };
+  $('miShare').onclick = misShare;
+  $('miSend').onclick = misSend;
+}
+async function misShare(){
+  const text = misText();
+  try{ await navigator.clipboard.writeText(text); }catch(e){}
+  try{
+    if(navigator.share){
+      let files = [];
+      try{ const bl = await (await fetch(misState.photo)).blob(); const f = new File([bl], 'label.jpg', { type: 'image/jpeg' }); if(navigator.canShare && navigator.canShare({ files: [f] })) files = [f]; }catch(e){}
+      await navigator.share(files.length ? { text, files } : { text });
+      return;
+    }
+  }catch(e){ if(e && e.name === 'AbortError') return; }
+  alert('보낼 내용을 복사했어요. 카카오톡 방에 붙여넣기 하세요.');
+}
+async function misSend(){
+  const st = misState; if(!st || misProblems().length) return;
+  const b = $('miSend'); b.disabled = true; b.textContent = '보내는 중…';
+  const h = misHead();
+  try{
+    const res = await postJsonRetry({ type: 'misInbound', clientId: 'M' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), room: MIS_ROOM, who: adjWho(),
+      ship: misShipText(h.ship), factory: h.factory, no: h.no, text: misText(), photo: st.photo,
+      pairs: st.pairs.map(p => ({ from: { style: p.fromStyle, size: p.fromSize, qty: Number(p.fromQty) || 0, code: p.fromCode }, to: { style: p.toStyle || misToText(p), size: p.toSize, qty: Number(p.toQty) || 0, code: p.toCode } })) });
+    if(!res.ok) throw new Error(res.error || '저장 실패');
+    if(navigator.vibrate) navigator.vibrate(80);
+    misState = null; buPending = null; $('buResult').innerHTML = ''; $('buCamArea').style.display = '';
+    $('buTip').textContent = `✔ 오입고 저장 — ${MIS_ROOM}으로 보낼 준비 완료 (컴퓨터 자동발송) · 다음 마대를 찍으세요`;
+    buLoadServer();
+  }catch(e){ b.disabled = false; b.textContent = '다시 보내기'; alert('보내기 실패: ' + e.message); }
+}
+function misRenderList(){
+  const rows = misServer || [];
+  const ok = rows.filter(r => r.status === '보냄'), bad = rows.filter(r => r.status === '실패'), wait = rows.filter(r => r.status !== '보냄' && r.status !== '실패');
+  $('buStWait').querySelector('b').textContent = wait.length; $('buStOk').querySelector('b').textContent = ok.length; $('buStBad').querySelector('b').textContent = bad.length;
+  const show = buFilterBad ? bad : rows;
+  $('buListTitle').textContent = buFilterBad ? '⚠ 보내기 실패' : BU_MODE.mis.list;
+  $('buFilter').textContent = buFilterBad ? '전체 보기' : '⚠ 실패만';
+  if(!show.length){ $('buList').textContent = buFilterBad ? '실패한 건이 없어요' : '아직 없어요'; return; }
+  $('buList').innerHTML = show.slice(0, 60).map(r => `<div class="bu-row"><div style="flex:1;min-width:0"><b style="color:var(--text)">${esc(r.ship)} 출하 ${esc(r.factory)} 패킹 ${esc(r.no)}</b>${r.status === '보냄' ? `<span class="bu-tag bu-ok">✔ 보냄 ${esc(r.sentAt)}</span>` : r.status === '실패' ? '<span class="bu-tag bu-bad">⚠ 보내기 실패</span>' : '<span class="bu-tag bu-wait">📤 컴퓨터 대기</span>'}
+    <div style="white-space:pre-wrap;font-size:12.5px;margin-top:2px">${esc(String(r.text).split('\n').slice(1).filter(Boolean).join(' · '))}</div><div>${esc(r.at)} ${esc(r.who)}${r.photo && /^http/.test(r.photo) ? ` · <a href="${esc(r.photo)}" target="_blank" rel="noopener">사진</a>` : ''}</div>${r.status === '실패' && r.result ? `<div style="color:var(--err);font-weight:800">${esc(r.result)}</div>` : ''}</div></div>`).join('');
 }
 
 /* ---------- 등록 내역 ---------- */
