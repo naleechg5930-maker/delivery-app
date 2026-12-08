@@ -9,7 +9,10 @@
 <style>
 *{box-sizing:border-box}
 body{margin:0;background:#F3F4F7;color:#17202E;font-family:'Apple SD Gothic Neo','Noto Sans KR','Malgun Gothic',sans-serif;font-size:15px}
-header{background:#1F4E9E;color:#fff;padding:20px}
+header{background:#1F4E9E;color:#fff;padding:20px;position:relative}
+#cmode{position:absolute;top:14px;right:14px;display:flex;background:rgba(255,255,255,.18);border-radius:22px;padding:3px}
+#cmode button{min-height:34px;border:0;border-radius:19px;background:transparent;color:#fff;padding:0 14px;font-size:14px}
+#cmode button.sel{background:#fff;color:#1F4E9E}
 header h1{margin:4px 0;font-size:23px}
 header div{font-size:14px}
 main{max-width:520px;margin:0 auto;padding:14px;display:flex;flex-direction:column;gap:12px}
@@ -41,7 +44,7 @@ label{display:flex;flex-direction:column;gap:6px}
 </head>
 <body>
 <div id="outbar" class="hidden"><span id="outText"></span><button id="outRetry" class="hidden">다시 보내기</button></div>
-<header><div id="mode">차량 점검</div><h1 id="title">불러오는 중…</h1><div id="sub"></div></header>
+<header><div id="cmode" class="hidden"><button data-m="일간">일간</button><button data-m="주간">주간</button></div><div id="mode">차량 점검</div><h1 id="title">불러오는 중…</h1><div id="sub"></div></header>
 <main id="main"></main>
 <input id="file" type="file" accept="image/*" capture="environment" class="hidden">
 <script>
@@ -126,16 +129,21 @@ async function load() {
 // kind: 'check' = 정기 점검, 'damage' = 흠집만 바로 신고
 function start(kind) {
   const c = info.car;
-  state = { kind, id: newId(), damaged: kind === 'damage' ? true : null,
-    labels: kind === 'damage' ? ['흠집 가까이', '흠집 전체'] : SHOTS[c.mode].slice(), photos: {} };
+  // 12/08: 점검 종류는 오른쪽 위 [일간|주간]에서 직접 고름 (처음엔 지난번 고른 것, 없으면 일간)
+  let cm = '일간'; try { cm = localStorage.getItem('carCmode_' + auth.carId) || '일간'; } catch (e) {}
+  state = { kind, id: newId(), damaged: kind === 'damage' ? true : null, cmode: cm,
+    labels: kind === 'damage' ? ['흠집 가까이', '흠집 전체'] : shotsOf(cm).slice(), photos: {} };
   setHeader();
   render();
   scrollTo(0, 0);
 }
 
+const shotsOf = m => SHOTS[m === '주간' ? '주간' : '일일'];
 function setHeader() {
   const c = info.car, kind = state ? state.kind : 'check';
-  $('mode').textContent = kind === 'damage' ? '흠집 신고' : c.mode + ' 점검';
+  $('mode').textContent = kind === 'damage' ? '흠집 신고' : state.cmode + ' 점검';
+  $('cmode').classList.toggle('hidden', kind !== 'check');
+  $('cmode').querySelectorAll('button').forEach(b => b.classList.toggle('sel', b.dataset.m === state.cmode));
   $('title').textContent = c.name + (c.plate ? ' · ' + c.plate : '');
   $('sub').textContent = `${info.today} · 이번 주 ${info.done}/${info.required}${info.doneToday ? ' · 오늘 점검 완료' : ''}`;
 }
@@ -155,7 +163,7 @@ function render() {
   ${check ? `<section><h2>새 흠집이 있나요?</h2><div class="two"><button id="no">없음</button><button id="yes" class="warn">있음</button></div></section>` : ''}
   <section id="damageBox"><label><h2>언제 · 어디서 · 어떻게</h2><textarea id="damageText" rows="3" placeholder="예: 거래처 주차장에서 후진하다가 / 모르면 '발견만 함'"></textarea></label>
     ${check ? '<button class="warn" id="addShot">+ 흠집 사진 추가</button>' : ''}</section>
-  ${check && c.mode === '주간' ? `<section><h2>상태 확인</h2><div class="sub">이상 있는 항목만 눌러 주세요.</div><div class="two">${CHECKS.map(x => `<button class="chk warn" data-name="${x}">${x}</button>`).join('')}</div></section>` : ''}
+  ${check && state.cmode === '주간' ? `<section><h2>상태 확인</h2><div class="sub">이상 있는 항목만 눌러 주세요.</div><div class="two">${CHECKS.map(x => `<button class="chk warn" data-name="${x}">${x}</button>`).join('')}</div></section>` : ''}
   ${check ? `<section><label>주행거리 (km)<input type="text" id="km" inputmode="numeric"></label><label>특이사항<input type="text" id="memo"></label></section>` : ''}
   <div id="msg" class="badge bad hidden" role="alert"></div>
   <button class="primary" id="send">${check ? '점검 제출' : '흠집 신고 보내기'}</button>`;
@@ -176,6 +184,21 @@ function render() {
   setDamaged(state.damaged);
   drawShots();
 }
+
+// 오른쪽 위 [일간|주간] 누르면 바뀜 — 같은 자리 사진(앞·뒤·계기판)은 그대로 두고, 주간에만 있는 사진은 일간으로 바꿀 때 빠짐
+$('cmode').addEventListener('click', e => {
+  const b = e.target.closest('button[data-m]'); if (!b || !state || state.kind !== 'check' || b.dataset.m === state.cmode) return;
+  const next = b.dataset.m, keep = shotsOf(next);
+  const lose = Object.keys(state.photos).filter(l => !keep.includes(l) && !l.startsWith('흠집'));
+  if (lose.length && !confirm(`${next} 점검으로 바꾸면 찍은 사진 ${lose.length}장(${lose.join(', ')})이 빠져요. 바꿀까요?`)) return;
+  lose.forEach(l => delete state.photos[l]);
+  const extra = state.labels.filter(l => l.startsWith('흠집'));
+  const keepVals = { driver: $('driver') && $('driver').value, km: $('km') && $('km').value, memo: $('memo') && $('memo').value, damageText: $('damageText') && $('damageText').value };
+  state.cmode = next; state.labels = keep.concat(extra);
+  try { localStorage.setItem('carCmode_' + auth.carId, next); } catch (e2) {}
+  setHeader(); render();
+  Object.keys(keepVals).forEach(k => { if ($(k) && keepVals[k] != null) $(k).value = keepVals[k]; });
+});
 
 function setDamaged(v) {
   state.damaged = v;
@@ -237,7 +260,7 @@ async function send() {
   const check = state.kind === 'check';
   if (!val('driver')) return say('운전자 이름을 입력해 주세요.');
   // 정기 점검은 기본 사진 전부, 흠집 신고는 1장 이상
-  const base = check ? SHOTS[info.car.mode] : [];
+  const base = check ? shotsOf(state.cmode) : [];
   const missing = base.filter(x => !state.photos[x]);
   if (missing.length) return say('안 찍은 사진: ' + missing.join(', '));
   if (check && state.damaged === null) return say('새 흠집이 있는지 선택해 주세요.');
@@ -254,9 +277,10 @@ async function send() {
     const bad = [...document.querySelectorAll('.chk.on')].map(b => b.dataset.name);
     const body = { ...auth, action: 'submit', id: state.id, type: check ? 'check' : '흠집신고', driver: val('driver'),
       damaged: state.damaged, damageText: state.damaged ? val('damageText') : '', km: val('km'), memo: val('memo'),
-      checks: check && info.car.mode === '주간' ? (bad.length ? '이상: ' + bad.join(', ') : '이상 없음') : '',
+      checkMode: check ? state.cmode : '', // 12/08: 일간/주간 (서버가 아직 모르면 아래 checks 글자로도 남김)
+      checks: !check ? '' : state.cmode === '주간' ? '주간 점검 · ' + (bad.length ? '이상: ' + bad.join(', ') : '이상 없음') : '일간 점검',
       photos: labels.map(label => ({ label, data: state.photos[label] })) };
-    const label = `${info.car.name} ${check ? info.car.mode + ' 점검' : '흠집 신고'} (사진 ${labels.length}장)`;
+    const label = `${info.car.name} ${check ? state.cmode + ' 점검' : '흠집 신고'} (사진 ${labels.length}장)`;
     await outPut({ id: state.id, url: API_URL, body: JSON.stringify(body), label, at: Date.now(), tries: 0 });
     kickSend();
     $('main').innerHTML = `<section><h2>📤 보내는 중이에요</h2><div class="sub">${esc(label)}<br>다 보내면 위에 "✅ 보냄"이 떠요. <b>화면을 닫거나 다른 앱을 써도 됩니다.</b><br>인터넷이 끊겨 있으면 다음에 이 화면을 열 때 자동으로 다시 보내요.</div><button id="again">처음으로</button></section>`;
