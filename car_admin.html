@@ -36,7 +36,15 @@ label{display:flex;flex-direction:column;gap:6px}
 <style>
 main{max-width:760px}
 .qr{display:flex;flex-direction:column;align-items:center;gap:8px;padding:16px;border:1px dashed #9AA3B2;border-radius:10px;text-align:center}
-@media print{header,main>*:not(#qrSheet){display:none!important}body{background:#fff}#qrSheet{border:0}#qrSheet>button{display:none}.qr{break-inside:avoid}}
+/* 12/08: QR 인쇄 — 10×15cm 라벨 한 장에 차량 1대 */
+.qrpage{width:100mm;height:150mm;margin:0 auto 12px;background:#fff;border:1px dashed #9AA3B2;border-radius:6px;display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:9mm 7mm 8mm;text-align:center;color:#000;overflow:hidden}
+.qrpage .t1{font-size:7mm;font-weight:900;letter-spacing:.5mm}
+.qrpage .t2{font-size:9mm;font-weight:900;line-height:1.15;margin-top:2mm}
+.qrpage .t3{font-size:5.5mm;font-weight:700;margin-top:1mm}
+.qrpage .q{width:78mm;height:78mm}.qrpage .q img,.qrpage .q canvas{width:78mm!important;height:78mm!important;image-rendering:pixelated}
+.qrpage .t4{font-size:4.2mm;font-weight:700;line-height:1.5}
+@page{size:100mm 150mm;margin:0}
+@media print{header,main>*:not(#qrSheet){display:none!important}body{background:#fff;margin:0}main{padding:0;max-width:none;gap:0}#qrSheet{border:0;padding:0;background:none;display:block!important;gap:0}#qrSheet>button,#qrSheet>.sub{display:none!important}.qrpage{border:0;border-radius:0;margin:0;height:149mm;break-after:page;page-break-after:always}.qrpage:last-child{break-after:auto;page-break-after:auto}}
 </style>
 </head>
 <body>
@@ -153,20 +161,22 @@ function editForm(car, panel) {
   };
 }
 
+// 12/08: 10×15cm 라벨 한 장에 차량 1대 (크롬 인쇄 → 프린터 용지 100×150mm, 여백 없음)
 function makeQr() {
   const sheet = $('qrSheet');
   sheet.classList.remove('hidden');
-  sheet.innerHTML = '<button id="print">QR 인쇄</button><div class="two"></div>';
+  sheet.innerHTML = '<button id="print">QR 인쇄 (10×15cm · 차량 1대당 1장)</button><div class="sub">인쇄 창에서 프린터를 10×15 라벨 프린터로, 용지 100×150mm · 여백 없음으로 맞춰 주세요.</div>';
   $('print').onclick = () => print();
-  const grid = sheet.querySelector('.two');
   data.cars.forEach(c => {
-    const box = document.createElement('div');
-    box.className = 'qr';
-    box.innerHTML = `<b>${esc(c.name)} ${esc(c.plate)}</b><div></div><span>차량 점검 QR</span>`;
-    grid.appendChild(box);
+    const page = document.createElement('div');
+    page.className = 'qrpage';
+    page.innerHTML = `<div><div class="t1">🚗 차량 점검</div><div class="t2">${esc(c.name)}</div><div class="t3">${esc(c.plate || '')}</div></div>
+      <div class="q"></div>
+      <div class="t4">휴대폰 카메라로 QR을 찍어<br>점검 · 흠집 신고를 해주세요</div>`;
+    sheet.appendChild(page);
     const url = new URL('car.html', location.href);
     url.search = new URLSearchParams({ v: c.id, k: c.key });
-    new QRCode(box.querySelector('div'), { text: url.href, width: 150, height: 150 });
+    new QRCode(page.querySelector('.q'), { text: url.href, width: 600, height: 600, correctLevel: QRCode.CorrectLevel.M });
   });
   sheet.scrollIntoView();
 }
