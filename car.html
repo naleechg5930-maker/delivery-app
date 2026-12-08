@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>차량 점검</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#F3F4F7;color:#17202E;font-family:'Apple SD Gothic Neo','Noto Sans KR','Malgun Gothic',sans-serif;font-size:15px}
+header{background:#1F4E9E;color:#fff;padding:20px}
+header h1{margin:4px 0;font-size:23px}
+header div{font-size:14px}
+main{max-width:520px;margin:0 auto;padding:14px;display:flex;flex-direction:column;gap:12px}
+section{background:#fff;border:1px solid #D5DAE3;border-radius:12px;padding:16px;display:flex;flex-direction:column;gap:10px}
+h2{margin:0;font-size:16px}
+button{font:inherit;font-weight:700;min-height:46px;border-radius:9px;border:1px solid #1F4E9E;background:#fff;color:#1F4E9E;padding:0 14px;cursor:pointer}
+button.primary{background:#1F4E9E;color:#fff;min-height:54px;font-size:17px}
+button.warn{border:2px solid #B4530A;color:#8A3F06;background:#FFF4E8}
+button.on{background:#E3ECFA;border-width:2px}
+button.on.warn{background:#FFE4C7}
+button:disabled{opacity:.5}
+input[type=text],input[type=password],textarea,select{font:inherit;width:100%;min-height:44px;border:1px solid #BCC3CF;border-radius:8px;padding:8px 12px;background:#fff}
+label{display:flex;flex-direction:column;gap:6px}
+.row{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.sub{color:#4B5565;font-size:14px}
+.badge{border-radius:20px;padding:4px 12px;font-size:13px;font-weight:700}
+.ok{background:#E3ECFA;color:#163A78}.bad{background:#FFF4E8;color:#8A3F06}.none{background:#E5E7EB;color:#374151}
+.shot{height:104px;border:2px dashed #9AA3B2;color:#17202E;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;background:#fff center/cover;overflow:hidden;position:relative}
+.shot span{background:rgba(255,255,255,.88);border-radius:6px;padding:0 8px}
+.shot.done{border:2px solid #1F4E9E}
+.photos{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.photos figure{margin:0}.photos img{width:100%;border-radius:8px;display:block}.photos figcaption{font-size:13px;text-align:center}
+.hidden{display:none!important}
+</style>
+</head>
+<body>
+<header><div id="mode">차량 점검</div><h1 id="title">불러오는 중…</h1><div id="sub"></div></header>
+<main id="main"></main>
+<input id="file" type="file" accept="image/*" capture="environment" class="hidden">
+<script>
+// ★ Apps Script 웹 앱 주소를 붙여넣으세요
+const API_URL = '';
+
+const params = new URLSearchParams(location.search);
+const auth = { carId: params.get('v'), key: params.get('k') };
+const SHOTS = { '일일': ['앞 왼쪽','앞 오른쪽','뒤 왼쪽','뒤 오른쪽','계기판'],
+                '주간': ['앞 왼쪽','앞 오른쪽','뒤 왼쪽','뒤 오른쪽','계기판','실내','타이어','트렁크·적재함'] };
+const CHECKS = ['타이어','전조등·후미등','경고등','차 안 정리'];
+let info, state, picking = null;
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const newId = () => Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+
+async function api(body) {
+  if (!API_URL) throw new Error('서버 주소(API_URL)가 비어 있습니다.');
+  const res = await fetch(API_URL, { method: 'POST', body: JSON.stringify({ ...auth, ...body }) });
+  const data = await res.json();
+  if (!data.ok) throw new Error(data.error);
+  return data;
+}
+
+async function load() {
+  try {
+    if (!auth.carId || !auth.key) throw new Error('차량에 붙은 QR을 찍어서 들어와 주세요.');
+    info = await api({ action: 'vehicle' });
+    start('check');
+  } catch (e) {
+    $('title').textContent = '열 수 없습니다';
+    $('main').innerHTML = `<section>${esc(e.message)}<button onclick="location.reload()">다시 시도</button></section>`;
+  }
+}
+
+// kind: 'check' = 정기 점검, 'damage' = 흠집만 바로 신고
+function start(kind) {
+  const c = info.car;
+  state = { kind, id: newId(), damaged: kind === 'damage' ? true : null,
+    labels: kind === 'damage' ? ['흠집 가까이', '흠집 전체'] : SHOTS[c.mode].slice(), photos: {} };
+  $('mode').textContent = kind === 'damage' ? '흠집 신고' : c.mode + ' 점검';
+  $('title').textContent = c.name + (c.plate ? ' · ' + c.plate : '');
+  $('sub').textContent = `${info.today} · 이번 주 ${info.done}/${info.required}${info.doneToday ? ' · 오늘 점검 완료' : ''}`;
+  render();
+  scrollTo(0, 0);
+}
+
+function render() {
+  const c = info.car, l = info.last, check = state.kind === 'check';
+  $('main').innerHTML = `
+  ${check ? `<button class="warn" id="goDamage">흠집을 발견했어요 (바로 신고)</button>
+  <section><h2>지난 점검</h2>
+    <div class="sub">${l ? `${esc(l.at)} · ${esc(l.driver)} · 새 흠집 ${esc(l.damage)}${l.damageText ? '<br>' + esc(l.damageText) : ''}` : '기록이 없습니다.'}
+    ${c.oldDamage ? '<br>기존 흠집: ' + esc(c.oldDamage) : ''}</div>
+    ${l ? '<button id="seeLast">지난 사진 보기</button><div id="lastBox" class="photos"></div>' : ''}
+  </section>` : '<button id="back">← 점검 화면으로</button>'}
+  <section><label><h2>운전자</h2><input type="text" id="driver" value="${esc(c.driver)}" placeholder="이름"></label>
+    <div class="sub">담당자가 아닌 사람이 운전했으면 이름을 바꿔 주세요.</div></section>
+  <section><h2 id="count"></h2><div class="two" id="shots"></div></section>
+  ${check ? `<section><h2>새 흠집이 있나요?</h2><div class="two"><button id="no">없음</button><button id="yes" class="warn">있음</button></div></section>` : ''}
+  <section id="damageBox"><label><h2>언제 · 어디서 · 어떻게</h2><textarea id="damageText" rows="3" placeholder="예: 거래처 주차장에서 후진하다가 / 모르면 '발견만 함'"></textarea></label>
+    ${check ? '<button class="warn" id="addShot">+ 흠집 사진 추가</button>' : ''}</section>
+  ${check && c.mode === '주간' ? `<section><h2>상태 확인</h2><div class="sub">이상 있는 항목만 눌러 주세요.</div><div class="two">${CHECKS.map(x => `<button class="chk warn" data-name="${x}">${x}</button>`).join('')}</div></section>` : ''}
+  ${check ? `<section><label>주행거리 (km)<input type="text" id="km" inputmode="numeric"></label><label>특이사항<input type="text" id="memo"></label></section>` : ''}
+  <div id="msg" class="badge bad hidden" role="alert"></div>
+  <button class="primary" id="send">${check ? '점검 제출' : '흠집 신고 보내기'}</button>`;
+
+  if (check) {
+    $('goDamage').onclick = () => start('damage');
+    $('no').onclick = () => setDamaged(false);
+    $('yes').onclick = () => setDamaged(true);
+    $('addShot').onclick = () => {
+      const n = state.labels.filter(x => x.startsWith('흠집')).length + 1;
+      if (state.labels.length < 12) state.labels.push('흠집 ' + n);
+      drawShots();
+    };
+    if (l) $('seeLast').onclick = seeLast;
+  } else $('back').onclick = () => start('check');
+  document.querySelectorAll('.chk').forEach(b => b.onclick = () => b.classList.toggle('on'));
+  $('send').onclick = send;
+  setDamaged(state.damaged);
+  drawShots();
+}
+
+function setDamaged(v) {
+  state.damaged = v;
+  $('damageBox').classList.toggle('hidden', !v);
+  if ($('no')) { $('no').classList.toggle('on', v === false); $('yes').classList.toggle('on', v === true); }
+}
+
+function drawShots() {
+  $('shots').innerHTML = '';
+  state.labels.forEach(label => {
+    const b = document.createElement('button');
+    const data = state.photos[label];
+    b.className = 'shot' + (data ? ' done' : '');
+    if (data) b.style.backgroundImage = `url(${data})`;
+    b.innerHTML = `<span>${label}</span><span class="sub">${data ? '다시 찍기' : '눌러서 촬영'}</span>`;
+    b.onclick = () => { picking = label; $('file').value = ''; $('file').click(); };
+    $('shots').appendChild(b);
+  });
+  $('count').textContent = `사진 ${Object.keys(state.photos).length} / ${state.labels.length}`;
+}
+
+// 사진은 긴 변 1280px로 줄여서 전송
+function shrink(file) {
+  return new Promise((resolve, reject) => {
+    const img = new Image(), url = URL.createObjectURL(file);
+    img.onload = () => {
+      const s = Math.min(1, 1280 / Math.max(img.width, img.height));
+      const cv = document.createElement('canvas');
+      cv.width = Math.round(img.width * s); cv.height = Math.round(img.height * s);
+      cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+      URL.revokeObjectURL(url);
+      resolve(cv.toDataURL('image/jpeg', 0.72));
+    };
+    img.onerror = () => reject(new Error('사진을 읽지 못했습니다.'));
+    img.src = url;
+  });
+}
+
+$('file').onchange = async e => {
+  if (!e.target.files[0]) return;
+  try { state.photos[picking] = await shrink(e.target.files[0]); drawShots(); }
+  catch (err) { say(err.message); }
+};
+
+async function seeLast() {
+  const box = $('lastBox'), btn = $('seeLast');
+  btn.disabled = true; btn.textContent = '불러오는 중…';
+  try {
+    const { photos } = await api({ action: 'lastPhotos' });
+    box.innerHTML = photos.map(p => `<figure><img src="${p.data}" alt="${esc(p.label)}"><figcaption>${esc(p.label)}</figcaption></figure>`).join('');
+    btn.classList.add('hidden');
+  } catch (e) { btn.disabled = false; btn.textContent = '다시 시도'; }
+}
+
+function say(text) { $('msg').textContent = text; $('msg').classList.remove('hidden'); }
+
+async function send() {
+  const val = id => $(id) ? $(id).value.trim() : '';
+  const check = state.kind === 'check';
+  if (!val('driver')) return say('운전자 이름을 입력해 주세요.');
+  // 정기 점검은 기본 사진 전부, 흠집 신고는 1장 이상
+  const base = check ? SHOTS[info.car.mode] : [];
+  const missing = base.filter(x => !state.photos[x]);
+  if (missing.length) return say('안 찍은 사진: ' + missing.join(', '));
+  if (check && state.damaged === null) return say('새 흠집이 있는지 선택해 주세요.');
+  const labels = state.labels.filter(x => state.photos[x]);
+  if (!labels.length) return say('사진을 찍어 주세요.');
+  if (state.damaged && !val('damageText')) return say('흠집 내용을 적어 주세요.');
+
+  const btn = $('send');
+  btn.disabled = true; btn.textContent = '보내는 중… 화면을 닫지 마세요';
+  $('msg').classList.add('hidden');
+  try {
+    const bad = [...document.querySelectorAll('.chk.on')].map(b => b.dataset.name);
+    await api({ action: 'submit', id: state.id, type: check ? 'check' : '흠집신고', driver: val('driver'),
+      damaged: state.damaged, damageText: state.damaged ? val('damageText') : '', km: val('km'), memo: val('memo'),
+      checks: check && info.car.mode === '주간' ? (bad.length ? '이상: ' + bad.join(', ') : '이상 없음') : '',
+      photos: labels.map(label => ({ label, data: state.photos[label] })) });
+    $('main').innerHTML = `<section><h2>저장됐습니다</h2><div class="sub">이제 화면을 닫아도 됩니다.</div><button id="again">처음으로</button></section>`;
+    $('again').onclick = load;
+    scrollTo(0, 0);
+  } catch (e) {
+    btn.disabled = false; btn.textContent = '다시 보내기';
+    say('저장 실패: ' + e.message);
+  }
+}
+load();
+</script>
+</body>
+</html>
