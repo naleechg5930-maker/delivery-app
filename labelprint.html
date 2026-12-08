@@ -56,7 +56,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   <div class="bar"><span>대기 <b id="nWait">0</b></span><span>오늘 출력 <b id="nDone">0</b></span><span id="chk" class="tip">확인 전</span>
     <button type="button" class="btn ghost" id="testBtn" style="margin-left:auto">테스트 인쇄</button></div>
   <div class="tip">휴대폰 재고조회 → 📷 입고사진으로 찍고, 입고 노트북이 그 박스를 체크하면 여기로 와서 <b>10초 안에 자동으로 뽑혀요.</b>
-    이 창은 켜두세요 (최소화하면 1분쯤 늦어질 수 있어요). 크롬을 <code>--kiosk-printing</code>으로 실행하고 XPrinter(4×2 용지)를 기본 프린터로 두면 확인창 없이 바로 나와요.
+    이 창은 켜두세요 (내리거나 다른 창으로 가려도 10초마다 확인해요). 크롬을 <code>--kiosk-printing</code>으로 실행하고 XPrinter(4×2 용지)를 기본 프린터로 두면 확인창 없이 바로 나와요.
     여러 컴퓨터에서 열어도 한 장만 나와요.</div>
   <div class="list" id="list"><div class="empty">불러오는 중…</div></div>
   <details><summary>⚙ 설정</summary>
@@ -175,7 +175,19 @@ async function poll(){
     $('chk').innerHTML = `<span class="warn">⚠ 서버 확인 실패 (${esc(err.message)}) — 인터넷·연동주소 확인</span>`;
   }finally{ busy = false; }
 }
-poll();
-setInterval(poll, 10000);
+/* 12/08: 창을 내리거나 다른 창으로 가리면 크롬이 페이지 타이머(setInterval)를 1분에 1번까지 늦춘다.
+   → 시계를 Web Worker 안에서 돌린다 (워커 타이머는 이렇게 늦춰지지 않음). 워커가 10초마다 "똑" 하고 알려주면 확인.
+   + 창이 다시 보이거나 인터넷이 다시 연결되면 바로 한 번 확인. */
+const POLL_MS = 10000;
+let ticker = null;
+try{
+  const src = 'let t=null;onmessage=e=>{clearInterval(t);t=setInterval(()=>postMessage(1),e.data);postMessage(1);};';
+  ticker = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+  ticker.onmessage = () => poll();
+  ticker.postMessage(POLL_MS);
+}catch(e){ console.warn('워커 실패 → 일반 타이머', e); ticker = null; poll(); setInterval(poll, POLL_MS); }
+document.addEventListener('visibilitychange', () => { if(!document.hidden) poll(); });
+window.addEventListener('online', () => poll());
+window.addEventListener('focus', () => poll());
 </script>
 </body></html>
