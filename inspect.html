@@ -2799,7 +2799,7 @@ function recordScanLog(code, ok, note){
   if(!button && !skip){
     for(let i = scanLogBuffer.length - 1; i >= 0; i--){
       const prev = scanLogBuffer[i];
-      if(prev.button || prev.skip) continue;
+      if(prev.button || prev.skip || prev.cancel) continue;
       rapid = prev.code === parsed.base && (t - prev.t) < RAPID_SCAN_MS;
       break;
     }
@@ -2829,7 +2829,7 @@ function buildScanLogItems(){
 }
 
 function countScanLogScans(){
-  return scanLogBuffer.filter(e => !e.button && !e.skip).length;
+  return scanLogBuffer.filter(e => !e.button && !e.skip && !e.cancel).length;
 }
 
 // 검수완료 전송이 실패한 스캔로그는 이 기기에 보관했다가, 다음 검수완료가 성공하면 몰아서 다시 보낸다
@@ -3414,8 +3414,8 @@ function renderTable(){
     if(lastScannedItem && b.code === lastScannedItem.code) return 1;
     return 0;
   });
-  document.getElementById('waitingBody').innerHTML = waiting.map(it => `<tr id="row-${it.code}">${rowHtml(it)}</tr>`).join('');
-  document.getElementById('doneBody').innerHTML = done.map(it => `<tr id="row-${it.code}" class="done">${rowHtml(it)}</tr>`).join('');
+  document.getElementById('waitingBody').innerHTML = waiting.map(it => `<tr id="row-${it.code}" data-code="${escapeHtml(it.code)}"${it.scannedQty > 0 ? ' class="can-undo" title="눌러서 스캔 취소"' : ''}>${rowHtml(it)}</tr>`).join('');
+  document.getElementById('doneBody').innerHTML = done.map(it => `<tr id="row-${it.code}" class="done can-undo" data-code="${escapeHtml(it.code)}" title="눌러서 스캔 취소 (대기중으로 되돌리기)">${rowHtml(it)}</tr>`).join('');
   document.getElementById('waitingCount').textContent = waiting.length;
   document.getElementById('doneCount').textContent = done.length;
   updateMiniStats();
@@ -4819,6 +4819,104 @@ function addToLiveBag(item, qty){
   updateLivePackingBanner();
   return filledCount;
 }
+
+/* ===================== 12/08: 스캔 취소 (✅ 완료 / 진행중 줄을 눌러서 빼기) =====================
+   잘못 찍은 품목을 되돌린다. 아직 닫히지 않은 지금 봉투에 들어간 수량만 뺄 수 있다
+   (이미 마감된 봉투·박스째 스캔·같이 검수 중에는 막음 — 라벨·포장명세와 어긋나지 않게). 스캔로그에는 "스캔취소 -n"으로 남는다. */
+function undoableQty(it){
+  const code = String(it.code).toUpperCase();
+  const boxQty = boxScanEvents.filter(b => String(b.code).toUpperCase() === code).reduce((a, b) => a + (Number(b.qty) || 0), 0);
+  let open = 0;
+  if(allItemsHaveCapacity()){
+    if(liveBagState.size !== null && liveBagState.bagNumber > 0){
+      const bucket = liveBagContents[liveBagState.bagNumber - 1] || [];
+      const e = bucket.find(x => String(x.code).toUpperCase() === code); open = e ? e.qty : 0;
+    }
+  } else {
+    let k = scanSequence.length - 1; while(k >= 0 && !scanSequence[k].bagClose) k--;
+    for(let i = k + 1; i < scanSequence.length; i++){ const e = scanSequence[i]; if(e && !e.bagClose && String(e.code).toUpperCase() === code) open += Number(e.qty) || 0; }
+  }
+  return Math.max(0, Math.min(it.scannedQty - boxQty, open));
+}
+function cancelItemScan(it, amount){
+  const max = undoableQty(it);
+  amount = Math.min(Number(amount) || 0, max);
+  if(amount <= 0) return 0;
+  const code = String(it.code).toUpperCase();
+  it.scannedQty -= amount;
+  okCount = Math.max(0, okCount - amount);
+  // 지금 봉투에서 빼기
+  if(allItemsHaveCapacity() && liveBagState.size !== null){
+    const bucket = liveBagContents[liveBagState.bagNumber - 1] || [];
+    const idx = bucket.findIndex(x => String(x.code).toUpperCase() === code);
+    if(idx !== -1){ bucket[idx].qty -= amount; if(bucket[idx].qty <= 0) bucket.splice(idx, 1); }
+    const cap = capForBagSize(resolveItemCapacity(it), liveBagState.size) || 1;
+    liveBagState.used = Math.max(0, liveBagState.used - amount / cap);
+    try{ updateLivePackingBanner(); }catch(e){}
+  }
+  // 봉투 계산용 스캔 순서에서 뒤에서부터 빼기
+  let left = amount;
+  for(let i = scanSequence.length - 1; i >= 0 && left > 0; i--){
+    const e = scanSequence[i]; if(!e || e.bagClose) break;
+    if(String(e.code).toUpperCase() !== code) continue;
+    const take = Math.min(left, Number(e.qty) || 0); e.qty -= take; left -= take;
+    if(e.qty <= 0) scanSequence.splice(i, 1);
+  }
+  scanLogBuffer.push({ t: Date.now(), code, qty: amount, prog: `${Math.min(it.scannedQty, it.orderQty)}/${it.orderQty}`, ok: true, cancel: amount });
+  lastScannedItem = it;
+  renderTable(); updateProgress(); updateMiniStats();
+  try{ addScreenOnlyLog(`${it.code} 스캔 취소 −${amount}`, `${it.name || ''}${it.spec ? ' · ' + it.spec : ''} → ${it.scannedQty}/${it.orderQty}`, '↩️'); }catch(e){}
+  try{ showBanner('warn', `↩ 스캔 취소 −${amount}개`, `${it.code} · ${it.name || ''}`, `지금 ${it.scannedQty}/${it.orderQty}개 — 상품을 다시 찍으면 돼요`, '↩️'); }catch(e){}
+  return amount;
+}
+(function(){
+  const ov = document.createElement('div');
+  ov.id = 'undoScanOverlay';
+  ov.style.cssText = 'display:none;position:fixed;inset:0;z-index:9500;background:rgba(15,23,42,.55);align-items:center;justify-content:center;';
+  ov.innerHTML = `<div style="background:#fff;border-radius:16px;padding:22px 24px;width:min(440px,92vw);box-shadow:0 20px 50px rgba(0,0,0,.3);font-family:inherit">
+    <div style="font-size:20px;font-weight:900;color:#B45309">↩ 스캔 취소</div>
+    <div id="undoScanItem" style="margin-top:10px;font-size:16px;line-height:1.6"></div>
+    <div id="undoScanNote" style="margin-top:6px;font-size:13px;color:#64748B"></div>
+    <div style="display:flex;gap:8px;margin-top:16px;flex-wrap:wrap">
+      <button type="button" tabindex="-1" id="undoScanOne" style="flex:1;padding:12px;font-size:16px;font-weight:800;border:0;border-radius:10px;background:#F59E0B;color:#fff;cursor:pointer">1개 빼기</button>
+      <button type="button" tabindex="-1" id="undoScanAll" style="flex:1;padding:12px;font-size:16px;font-weight:800;border:0;border-radius:10px;background:#DC2626;color:#fff;cursor:pointer">전부 빼기</button>
+      <button type="button" tabindex="-1" id="undoScanClose" style="flex:0 0 auto;padding:12px 16px;font-size:16px;font-weight:800;border:2px solid #CBD5E1;border-radius:10px;background:#fff;color:#334155;cursor:pointer">닫기</button>
+    </div></div>`;
+  document.body.appendChild(ov);
+  const st = document.createElement('style');
+  st.textContent = '#waitingBody tr.can-undo, #doneBody tr.can-undo{cursor:pointer} #waitingBody tr.can-undo:hover, #doneBody tr.can-undo:hover{outline:2px solid #F59E0B; outline-offset:-2px}';
+  document.head.appendChild(st);
+  let target = null;
+  const $ = id => document.getElementById(id);
+  function close(){ ov.style.display = 'none'; target = null; if(typeof focusInput === 'function') focusInput(); }
+  function open(it){
+    if(window.__sortMode) return;
+    if(window.__coActive && window.__coActive()){ showBanner('warn', '같이 검수 중에는 스캔 취소를 할 수 없어요', it.code, '혼자 검수할 때만 쓸 수 있어요', '↩️'); return; }
+    if(!currentDocumentKey || !(it.scannedQty > 0)) return;
+    const max = undoableQty(it);
+    target = it;
+    $('undoScanItem').innerHTML = `<b>${escapeHtml(it.code)}</b><br>${escapeHtml(it.name || '')}${it.spec ? ' · ' + escapeHtml(it.spec) : ''}<br>지금 <b>${it.scannedQty}/${it.orderQty}</b>개 찍힘`;
+    const boxQty = boxScanEvents.filter(b => String(b.code).toUpperCase() === String(it.code).toUpperCase()).reduce((a, b) => a + (Number(b.qty) || 0), 0);
+    $('undoScanNote').textContent = max > 0
+      ? `뺄 수 있는 수량: ${max}개` + (max < it.scannedQty ? (boxQty ? ` (박스째 ${boxQty}개는 박스 취소로)` : ' (이미 마감된 봉투에 들어간 수량은 못 빼요)') : '')
+      : (boxQty ? '박스째로 찍은 수량이라 여기서 뺄 수 없어요' : '이미 마감된 봉투에 들어간 수량이라 뺄 수 없어요');
+    $('undoScanOne').disabled = max < 1; $('undoScanAll').disabled = max < 1;
+    $('undoScanAll').textContent = max > 1 ? `전부 빼기 (${max}개)` : '전부 빼기';
+    $('undoScanOne').style.opacity = $('undoScanAll').style.opacity = max < 1 ? .4 : 1;
+    ov.style.display = 'flex';
+    if(typeof focusInput === 'function') focusInput(); // 스캐너 입력은 계속 검수칸으로 (버튼에 Enter가 들어가지 않게)
+  }
+  ['waitingBody', 'doneBody'].forEach(id => $(id).addEventListener('click', e => {
+    const tr = e.target.closest('tr[data-code]'); if(!tr || !tr.classList.contains('can-undo')) return;
+    const it = items.find(x => String(x.code) === tr.getAttribute('data-code')); if(it) open(it);
+  }));
+  $('undoScanOne').addEventListener('click', () => { if(target) cancelItemScan(target, 1); close(); });
+  $('undoScanAll').addEventListener('click', () => { if(target) cancelItemScan(target, undoableQty(target)); close(); });
+  $('undoScanClose').addEventListener('click', close);
+  ov.addEventListener('click', e => { if(e.target === ov) close(); });
+  // 창이 떠 있는 동안 상품을 찍으면 창은 그냥 닫힘 (찍은 건 평소처럼 반영)
+  document.addEventListener('keydown', () => { if(ov.style.display === 'flex' && target && document.activeElement && document.activeElement.id === 'scanInput') close(); }, true);
+})();
 
 // 캐파시티표(또는 자체 지정값)로 캐파시티를 못 찾은 품목들을 반환한다
 function getMissingCapacityItems(){
@@ -6325,7 +6423,8 @@ const videoRec = (function(){
   const MAX_MS = 60 * 60 * 1000, FPS = 12, W = 640, H = 480, BPS = 600000;
   let enabled = false, dirHandle = null, stream = null, video = null, canvas = null, ctx = null, drawTimer = null;
   let rec = null, cur = null, maxTimer = null, uiTimer = null, doneTimer = null;
-  const DONE_TAIL_MS = 5000; // 11/19: 검수완료 화면이 5초쯤 찍힌 뒤 영상 마무리
+  const DONE_TAIL_MS = 10 * 60 * 1000; // 12/08: 검수완료 뒤 10분 더 찍고 마무리 (포장 장면까지) — 그 사이 다음 전표·배송라벨을 찍으면 그때 바로 마무리
+  const DONE_BANNER_MS = 5000;
   const $ = id => document.getElementById(id);
   const p2 = n => String(n).padStart(2, '0');
   function ls(k, v){ try{ if(v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); }catch(e){ return null; } }
@@ -6793,7 +6892,7 @@ const videoRec = (function(){
       if(canonicalDocKeyJS(cur.docKey) !== canonicalDocKeyJS(currentDocumentKey)) return;
       const mine = cur; clearTimeout(doneTimer);
       // 일반 검수도 마지막 5초에 가운데 "✔ ○○ 검수완료"
-      try{ const sum = items.reduce((a, it) => a + Math.min(it.scannedQty, it.orderQty), 0); doneBanner = { at: Date.now(), text: `✔ ${cur.company || cur.docKey} 검수완료`, sub: `${cur.docKey} · 최종 ${sum}개`, ms: DONE_TAIL_MS }; }catch(e){}
+      try{ const sum = items.reduce((a, it) => a + Math.min(it.scannedQty, it.orderQty), 0); doneBanner = { at: Date.now(), text: `✔ ${cur.company || cur.docKey} 검수완료`, sub: `${cur.docKey} · 최종 ${sum}개`, ms: DONE_BANNER_MS }; }catch(e){}
       doneTimer = setTimeout(() => { if(rec && cur === mine) stop('검수완료'); }, DONE_TAIL_MS);
     },
     onDocumentScan(raw){ if(window.__sortMode) return; if(!rec || !cur) return; const k = docKeyFromScan(raw); if(k && k !== canonicalDocKeyJS(cur.docKey)) stop('다음 전표'); },
@@ -9634,7 +9733,7 @@ const videoRec = (function(){
       // 스캔로그에는 실제로 찍은 시각을 넣는다 (한꺼번에 넘겨서 '연속 스캔'으로 잘못 잡히지 않게)
       try{
         const ts = st.ts[n] || []; let j = 0, prev = null; scanLogRapidCount = 0;
-        scanLogBuffer.forEach(e => { if(e.button || e.skip) return; if(j < ts.length) e.t = ts[j++];
+        scanLogBuffer.forEach(e => { if(e.button || e.skip || e.cancel) return; if(j < ts.length) e.t = ts[j++];
           e.rapid = !!prev && prev.code === e.code && (e.t - prev.t) < RAPID_SCAN_MS; if(e.rapid) scanLogRapidCount++; prev = e; });
       }catch(e){}
       if(partial || cutAny){ // 찍은 품목만 남기고 주문 수량을 찍은 수량으로 맞춘 뒤 검수완료 (검수 화면 버튼과 같은 처리) · 11/30: 완전분배 제외도 같은 방식
@@ -10273,7 +10372,7 @@ const videoRec = (function(){
     if(scanSequence.length !== co.sentSeqLen) body.seq = packSeq();
     if(boxScanEvents.length !== co.sentBoxLen) body.box = boxScanEvents.map(b => ({ code: b.code, name: b.name, spec: b.spec, qty: b.qty, items: b.items || null }));
     body.err = { n: errCount, d: errorSkuDetails.slice(-50) };
-    const fresh = scanLogBuffer.slice(co.feedIdx).filter(e => e.ok && !e.skip).map(e => ({ c: e.code, q: e.qty || 1 }));
+    const fresh = scanLogBuffer.slice(co.feedIdx).filter(e => e.ok && !e.skip && !e.cancel).map(e => ({ c: e.code, q: e.qty || 1 }));
     if(fresh.length && withPeers()) body.feed = fresh;
     Object.assign(body, extra || {});
     const seqLen = scanSequence.length, boxLen = boxScanEvents.length, feedTo = scanLogBuffer.length;
