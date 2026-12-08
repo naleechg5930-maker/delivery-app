@@ -262,6 +262,15 @@
       </a>
     </div>
   </div>
+  <div style="padding:0 16px 16px;">
+    <div style="background:var(--card);border:1px solid var(--border);border-radius:12px;padding:14px 16px;display:flex;align-items:center;gap:10px;">
+      <div style="flex:1;">
+        <div style="font-size:12px;font-weight:700;color:var(--text);margin-bottom:5px;">차량 점검 웹앱 (car.html · car_admin.html 연동 주소)</div>
+        <div style="font-size:10px;color:var(--sub);font-family:monospace;word-break:break-all;line-height:1.5;">https://script.google.com/macros/s/AKfycbzHrUJn0xv9uT5dhjHCzd58n90R2wwWxs-iyPkjEEhOKti4ehHzbM9qHjQCgsHZ5zCeZQ/exec</div>
+      </div>
+      <button id="copyCarUrlBtn" style="flex-shrink:0;padding:10px 16px;font-size:14px;font-weight:700;background:#1F4E9E;color:#fff;border:none;border-radius:8px;cursor:pointer;">📋 복사</button>
+    </div>
+  </div>
 
   <footer>이 화면 하나만 즐겨찾기 해두시면 됩니다</footer>
 <script>
@@ -274,6 +283,13 @@ document.getElementById('copyGasUrlBtn').addEventListener('click', function(){
 });
 document.getElementById('copyInventoryUrlBtn').addEventListener('click', function(){
   const url = 'https://script.google.com/macros/s/AKfycbyhPPPMnHouclotgTVNzx5S9uX_1fC0blUKIdMbBP7wfikji_Y230wf1LbskfZJ2-3bPw/exec';
+  navigator.clipboard.writeText(url).then(()=>{
+    this.textContent = '✅ 복사됨';
+    setTimeout(()=>{ this.textContent = '📋 복사'; }, 2000);
+  }).catch(()=>{ this.textContent = '❌ 실패'; setTimeout(()=>{ this.textContent = '📋 복사'; }, 2000); });
+});
+document.getElementById('copyCarUrlBtn').addEventListener('click', function(){
+  const url = 'https://script.google.com/macros/s/AKfycbzHrUJn0xv9uT5dhjHCzd58n90R2wwWxs-iyPkjEEhOKti4ehHzbM9qHjQCgsHZ5zCeZQ/exec';
   navigator.clipboard.writeText(url).then(()=>{
     this.textContent = '✅ 복사됨';
     setTimeout(()=>{ this.textContent = '📋 복사'; }, 2000);
