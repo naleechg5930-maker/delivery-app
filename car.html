@@ -131,6 +131,8 @@ function start(kind) {
   const c = info.car;
   // 12/08: 점검 종류는 오른쪽 위 [일간|주간]에서 직접 고름 (처음엔 지난번 고른 것, 없으면 일간)
   let cm = '일간'; try { cm = localStorage.getItem('carCmode_' + auth.carId) || '일간'; } catch (e) {}
+  // 이번 주 주간을 이미 했으면 일간, 일간 4번을 다 채웠는데 주간이 남았으면 주간으로 시작
+  if (info.weekly && info.daily) { if (info.weekly.done >= info.weekly.required) cm = '일간'; else if (info.daily.done >= info.daily.required) cm = '주간'; }
   state = { kind, id: newId(), damaged: kind === 'damage' ? true : null, cmode: cm,
     labels: kind === 'damage' ? ['흠집 가까이', '흠집 전체'] : shotsOf(cm).slice(), photos: {} };
   setHeader();
@@ -145,7 +147,13 @@ function setHeader() {
   $('cmode').classList.toggle('hidden', kind !== 'check');
   $('cmode').querySelectorAll('button').forEach(b => b.classList.toggle('sel', b.dataset.m === state.cmode));
   $('title').textContent = c.name + (c.plate ? ' · ' + c.plate : '');
-  $('sub').textContent = `${info.today} · 이번 주 ${info.done}/${info.required}${info.doneToday ? ' · 오늘 점검 완료' : ''}`;
+  const md = d => d ? Number(d.slice(5, 7)) + '/' + Number(d.slice(8, 10)) : '';
+  if (info.daily && info.weekly) {
+    $('sub').textContent = `${info.today} · 이번 주(${md(info.week)}~${md(info.weekEnd)}) 일간 ${info.daily.done}/${info.daily.required} · 주간 ${info.weekly.done}/${info.weekly.required}`
+      + (info.doneToday ? ` · 오늘 ${(info.todayModes || []).filter(Boolean).join('·') || '점검'} 완료` : '');
+    $('cmode').querySelector('[data-m="일간"]').textContent = `일간 ${info.daily.done}/${info.daily.required}`;
+    $('cmode').querySelector('[data-m="주간"]').textContent = `주간 ${info.weekly.done}/${info.weekly.required}`;
+  } else $('sub').textContent = `${info.today} · 이번 주 ${info.done}/${info.required}${info.doneToday ? ' · 오늘 점검 완료' : ''}`;
 }
 
 function render() {

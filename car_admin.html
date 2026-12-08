@@ -86,17 +86,22 @@ async function load() {
 }
 
 function render() {
-  $('sub').textContent = `이번 주 ${md(data.week)} ~ ${md(data.weekEnd)}`;
+  $('sub').textContent = `이번 주 ${md(data.week)} ~ ${md(data.weekEnd)} · 차량마다 일간 4번 + 주간 1번`;
   const lastMissed = data.cars.map(c => ({ c, m: c.missed.find(m => m.lastWeek) })).filter(x => x.m);
-  const text = m => m.mode === '일일' ? `일일점검 ${m.required - m.done}회 빠짐 (${m.done}/${m.required})` : '주간점검 안 함';
+  // 12/08: 한 주(근무 5일) = 일간 4번 + 주간 1번
+  const text = m => m.dailyRequired != null
+    ? [m.daily < m.dailyRequired ? `일간 ${m.dailyRequired - m.daily}회 빠짐 (${m.daily}/${m.dailyRequired})` : '', m.weekly < m.weeklyRequired ? '주간 안 함' : ''].filter(Boolean).join(' · ')
+    : (m.mode === '일일' ? `일일점검 ${m.required - m.done}회 빠짐 (${m.done}/${m.required})` : '주간점검 안 함');
+  const full = c => c.dailyRequired != null ? (c.daily >= c.dailyRequired && c.weekly >= c.weeklyRequired) : c.done >= c.required;
+  const now = c => c.dailyRequired != null ? `일간 ${c.daily}/${c.dailyRequired} · 주간 ${c.weekly}/${c.weeklyRequired}` : `${c.done}/${c.required}`;
   $('main').innerHTML = `
   <section><h2>지난주 누락</h2>
     ${lastMissed.length ? lastMissed.map(({ c, m }) => `<div class="row"><b>${esc(c.name)} ${esc(c.driver)}</b><span class="badge bad">${text(m)}</span></div>`).join('') : '<div class="sub">지난주 누락이 없습니다.</div>'}
   </section>
   ${data.cars.map(c => `<section data-id="${esc(c.id)}">
     <div class="row"><h2>${esc(c.name)} ${esc(c.plate)}</h2>
-      <span class="badge ${c.done >= c.required ? 'ok' : 'none'}">이번 주 ${c.done}/${c.required}${c.done >= c.required ? ' 완료' : ''}</span></div>
-    <div class="sub">${c.mode} 점검 · 담당 ${esc(c.driver) || '미입력'} · 마지막 점검 ${esc(c.lastAt) || '없음'}</div>
+      <span class="badge ${full(c) ? 'ok' : 'none'}">이번 주 ${now(c)}${full(c) ? ' 완료' : ''}</span></div>
+    <div class="sub">${c.weekMode ? `${esc(c.weekMode)} (${md(c.week)}~${md(c.weekEnd)})` : esc(c.mode) + ' 점검'} · 담당 ${esc(c.driver) || '미입력'} · 마지막 점검 ${esc(c.lastAt) || '없음'}</div>
     ${c.missed.length ? `<details><summary><span class="badge bad">지난 누락 ${c.missed.length}주</span></summary>${c.missed.map(m => `<div class="sub">${md(m.week)}~${md(m.end)} : ${text(m)}</div>`).join('')}</details>` : ''}
     <div class="row"><button class="rec">기록 보기</button><button class="edit">차량 정보 수정</button></div>
     <div class="panel"></div>
@@ -144,18 +149,19 @@ function recordView(r) {
 
 function editForm(car, panel) {
   panel.innerHTML = `<div style="display:flex;flex-direction:column;gap:10px">
+    <label>차량 이름<input type="text" class="name" value="${esc(car.name)}"></label>
     <label>차량번호<input type="text" class="plate" value="${esc(car.plate)}"></label>
     <label>담당자<input type="text" class="driver" value="${esc(car.driver)}"></label>
-    <label>점검 주기<select class="mode"><option value="일일">일일 (주 4회)</option><option value="주간">주간 (주 1회)</option></select></label>
+    <label>한 주 기준 (일간 4번 + 주간 1번)<select class="weekMode"><option value="월~금">월요일 ~ 금요일</option><option value="일~목">일요일 ~ 목요일 (탑차)</option></select></label>
     <label>기존 흠집<textarea class="old" rows="2">${esc(car.oldDamage)}</textarea></label>
     <button class="primary">저장</button></div>`;
-  panel.querySelector('.mode').value = car.mode;
+  panel.querySelector('.weekMode').value = car.weekMode || (/탑차/.test(car.name) ? '일~목' : '월~금');
   const btn = panel.querySelector('button');
   btn.onclick = async () => {
     btn.disabled = true;
     const get = k => panel.querySelector('.' + k).value.trim();
     try {
-      await api({ action: 'saveVehicle', carId: car.id, plate: get('plate'), driver: get('driver'), mode: get('mode'), oldDamage: get('old') });
+      await api({ action: 'saveVehicle', carId: car.id, name: get('name'), plate: get('plate'), driver: get('driver'), weekMode: get('weekMode'), oldDamage: get('old') });
       load();
     } catch (e) { btn.disabled = false; alert(e.message); }
   };
