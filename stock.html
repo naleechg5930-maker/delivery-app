@@ -234,6 +234,7 @@
       <button type="button" class="btn" id="boOpen" style="flex:1;min-width:0;background:#1E3A8A;color:#fff;border:none;padding:13px 4px;font-size:15.5px;font-weight:900" title="바코드가 망가진 박스를 검수 중 전표로 통째로 내보낼 때 — 라벨 글씨를 읽어요">🚚 박스출고</button>
       <button type="button" class="btn" id="ipOpen" style="flex:1;min-width:0;background:#0F766E;color:#fff;border:none;padding:13px 6px;font-size:15.5px;font-weight:900">📷 입고사진</button>
       <button type="button" class="btn" id="miOpen" style="flex:1;min-width:0;background:#B91C1C;color:#fff;border:none;padding:13px 6px;font-size:15.5px;font-weight:900" title="마대 라벨과 다른 상품이 들어 있을 때 — 구매팀 오입고 공유방으로 보낼 내용을 만들어요">⚠ 오입고</button>
+      <button type="button" class="btn" id="lbOpen" style="grid-column:1 / -1;min-width:0;background:#6D28D9;color:#fff;border:none;padding:13px 6px;font-size:15.5px;font-weight:900" title="바코드가 망가진 마대 — 라벨 글씨를 읽어 박스를 찾고, 메인 컴퓨터에서 새 QR 라벨(4×2)을 뽑아요">🏷 라벨출력</button>
     </div>
     <div id="findStatus"></div>
   </div>
@@ -1510,20 +1511,21 @@ const BU_MODE = {
   use: { title: '📦 박스사용', color: '#B45309', list: '오늘 박스사용', foot: '찍은 건 이 휴대폰에 먼저 저장돼요. 인터넷이 끊기거나 화면을 닫아도, 다시 열면 이어서 저장돼요. 재고 수량에는 아직 영향이 없어요.' },
   mis: { title: '⚠ 오입고', color: '#B91C1C', list: '오늘 오입고', foot: '마대 라벨과 다른 상품이 들어 있을 때 써요. 라벨을 찍으면 첫 줄(라벨 품목)이 들어가고, 잘못된 수량과 실제 들어 있던 품목만 적으면 "구매팀 오입고 공유방"으로 보낼 내용이 만들어져요. 보낸 내역은 "오입고" 탭에 쌓여요.' },
   out: { title: '🚚 박스출고', color: '#1E3A8A', list: '오늘 박스출고', foot: '바코드가 망가진 박스를 검수 중 전표로 통째로 내보낼 때 써요. 라벨 글씨(Factory · C/T No. · Shipment date · 품번)를 읽어 박스를 찾고, 고른 전표를 연 노트북 검수 화면에 몇 초 안에 박스출고로 들어가요. 검수완료하면 그 박스는 출고 처리돼요.' },
+  lbl: { title: '🏷 라벨출력', color: '#6D28D9', list: '오늘 라벨출력', foot: '바코드가 망가진 마대를 찍으면 라벨 글씨(Factory · C/T No. · Shipment date · 품번)를 읽어 박스목록에서 그 박스를 찾고, [라벨 출력]을 누르면 메인 컴퓨터(입고 라벨 출력 화면)에서 새 QR 라벨(4×2cm)이 10초 안에 나와요. 새 라벨은 입고·박스사용·박스출고·검수에서 그대로 찍혀요.' },
   in: { title: '📷 입고사진', color: '#0F766E', list: '오늘 입고사진', foot: '입고 찍다가 바코드가 안 찍히는 마대를 찍으면, 노트북 입고프로그램이 10초 안에 받아서 그 박스를 체크해요 (노트북에 그날 패킹리스트가 열려 있어야 해요). 사진은 드라이브 "입고사진" 폴더에 보관돼요.' }
 };
 async function buOpenPanel(mode){
-  buMode = mode === 'in' ? 'in' : mode === 'out' ? 'out' : mode === 'mis' ? 'mis' : 'use';
+  buMode = mode === 'in' ? 'in' : mode === 'out' ? 'out' : mode === 'mis' ? 'mis' : mode === 'lbl' ? 'lbl' : 'use';
   const M = BU_MODE[buMode];
   $('buTitle').textContent = M.title; $('buHead').style.background = M.color; $('buShot').style.borderColor = M.color; $('buFoot').textContent = M.foot;
-  buServer = []; buFilterBad = false; boState = null;
-  $('buStWait').lastChild.textContent = buMode === 'out' ? '노트북 대기' : buMode === 'mis' ? '보내기 대기' : '처리 중'; misState = null;
+  buServer = []; buFilterBad = false; boState = null; $('buFilter').style.display = mode === 'lbl' ? 'none' : '';
+  $('buStWait').lastChild.textContent = buMode === 'out' ? '노트북 대기' : buMode === 'mis' ? '보내기 대기' : buMode === 'lbl' ? '인쇄 대기' : '처리 중'; misState = null;
   if(scanning) await stopCamera();
   $('buWrap').classList.remove('hidden');
-  clearInterval(ipTimer); if(buMode === 'in' || buMode === 'out' || buMode === 'mis') ipTimer = setInterval(buLoadServer, buMode === 'out' ? 8000 : 15000); // 노트북 반영 여부 새로 보기
+  clearInterval(ipTimer); if(buMode === 'in' || buMode === 'out' || buMode === 'mis' || buMode === 'lbl') ipTimer = setInterval(buLoadServer, buMode === 'out' || buMode === 'lbl' ? 8000 : 15000); // 노트북 반영 여부 새로 보기
   $('buName').value = adjWho(); $('buNameCard').style.display = adjWho() ? 'none' : ''; $('buWho').textContent = adjWho();
   $('buResult').innerHTML = ''; buPending = null; $('buCamArea').style.display = '';
-  $('buTip').textContent = buMode === 'out' || buMode === 'mis' ? '라벨 전체(Factory · C/T No. · Shipment date · 품번)가 화면에 크게, 반듯하게 들어오게 찍기 — 바코드가 망가져도 글씨로 찾아요' : '라벨 전체가 화면에 들어오게 · 품목 QR(초록) + 번호 QR(주황)이 보이면 찍기';
+  $('buTip').textContent = buMode === 'out' || buMode === 'mis' || buMode === 'lbl' ? '라벨 전체(Factory · C/T No. · Shipment date · 품번)가 화면에 크게, 반듯하게 들어오게 찍기 — 바코드가 망가져도 글씨로 찾아요' : '라벨 전체가 화면에 들어오게 · 품목 QR(초록) + 번호 QR(주황)이 보이면 찍기';
   try{ if(navigator.wakeLock) buWake = await navigator.wakeLock.request('screen'); }catch(e){}
   buRender(); buStartCam(); buPump(); buLoadServer();
 }
@@ -1538,7 +1540,7 @@ async function buClosePanel(){
 async function buStartCam(){
   const eng = await getEngines();
   const cam = $('buCam');
-  if(!eng.length && buMode !== 'out' && buMode !== 'mis'){ $('buTip').textContent = 'QR 인식기를 못 불러왔어요 (인터넷 연결 확인 후 다시 열어주세요)'; return; } // 박스출고는 글씨로 읽으니 카메라만 있으면 됨
+  if(!eng.length && buMode !== 'out' && buMode !== 'mis' && buMode !== 'lbl'){ $('buTip').textContent = 'QR 인식기를 못 불러왔어요 (인터넷 연결 확인 후 다시 열어주세요)'; return; } // 박스출고는 글씨로 읽으니 카메라만 있으면 됨
   buVideo = document.createElement('video'); buVideo.setAttribute('playsinline', ''); buVideo.muted = true; buVideo.autoplay = true;
   const ov = document.createElement('canvas');
   cam.insertBefore(buVideo, cam.firstChild); cam.appendChild(ov);
@@ -1564,7 +1566,7 @@ async function buStartCam(){
       ov.width = cv.width; ov.height = cv.height;
       const g = ov.getContext('2d'); g.clearRect(0, 0, ov.width, ov.height); g.lineWidth = Math.max(3, ov.width / 200);
       (codes || []).forEach(c => { const p = c.cornerPoints || []; if(p.length < 4) return; g.strokeStyle = /^\d{1,5}$/.test(String(c.rawValue).trim()) ? '#F59E0B' : '#22C55E'; g.beginPath(); p.forEach((q, i) => i ? g.lineTo(q.x, q.y) : g.moveTo(q.x, q.y)); g.closePath(); g.stroke(); });
-      if(buMode === 'out' || buMode === 'mis'){ $('buTip').textContent = '라벨 전체(Factory · C/T No. · Shipment date · 품번)가 화면에 크게, 반듯하게 들어오게 찍기 — 바코드가 망가져도 글씨로 찾아요'; return; }
+      if(buMode === 'out' || buMode === 'mis' || buMode === 'lbl'){ $('buTip').textContent = '라벨 전체(Factory · C/T No. · Shipment date · 품번)가 화면에 크게, 반듯하게 들어오게 찍기 — 바코드가 망가져도 글씨로 찾아요'; return; }
       $('buTip').textContent = buLast.items.length ? (buLast.boxNo ? `✔ ${buLast.boxNo}번 · ${buLast.items.map(x => x.code + ' ' + x.qty).join(' / ')} → 찍으세요` : '품목 QR ✔ · 번호 QR(오른쪽 아래)도 화면에 들어오게') : '라벨 전체가 화면에 들어오게 · 품목 QR(초록) + 번호 QR(주황)이 보이면 찍기';
     }catch(e){}
     finally{ busy = false; }
@@ -1572,7 +1574,7 @@ async function buStartCam(){
 }
 async function buShoot(){
   if(!buVideo || !buVideo.videoWidth) return;
-  if(buMode === 'out') return boShoot();
+  if(buMode === 'out' || buMode === 'lbl') return boShoot(); // 라벨출력도 박스출고와 같은 방법으로 글씨 읽고 박스 찾음
   if(buMode === 'mis') return misShoot();
   const btn = $('buShot'); btn.disabled = true;
   try{
@@ -1672,6 +1674,11 @@ async function buLoadServer(){
       if(d.ok){ misServer = (d.list || []).reverse(); misRenderList(); }
       return;
     }
+    if(buMode === 'lbl'){
+      const d = await getJson('action=getLabelPrints');
+      if(d.ok){ lbServer = (d.list || []).slice().reverse(); lbRenderList(); }
+      return;
+    }
     if(buMode === 'out'){
       const d = await getJson('action=getBoxOutPhotos');
       if(d.ok){ boServer = (d.list || []).reverse(); boRenderList(); }
@@ -1688,6 +1695,7 @@ async function buLoadServer(){
 }
 async function buRender(){
   if(buMode === 'out') return boRenderList();
+  if(buMode === 'lbl') return lbRenderList();
   if(buMode === 'mis') return misRenderList();
   const local = (await buAll()).filter(j => (j.mode || 'use') === buMode);
   const wait = local.filter(j => j.state !== 'done');
@@ -1741,6 +1749,7 @@ async function buRender(){
 $('buOpen').addEventListener('click', () => buOpenPanel('use'));
 $('ipOpen').addEventListener('click', () => buOpenPanel('in'));
 $('boOpen').addEventListener('click', () => buOpenPanel('out'));
+$('lbOpen').addEventListener('click', () => buOpenPanel('lbl'));
 $('miOpen').addEventListener('click', () => buOpenPanel('mis'));
 $('buClose').addEventListener('click', buClosePanel);
 $('buShot').addEventListener('click', buShoot);
@@ -1830,7 +1839,7 @@ function boRenderPick(){
   const lineTxt = b => b.lines.map(l => `${esc(String(l.item || l.code).replace(/\s*\(.*\)\s*$/, ''))} ${esc((String(l.item).match(/\((.*)\)/) || ['', ''])[1])} <b>${fmt(l.qty)}</b>`).join(' + ');
   let h = `<div class="bu-card" style="border:3px solid #1E3A8A">
     <div style="display:flex;gap:10px;align-items:center"><img src="${st.thumb}" style="width:64px;height:64px;object-fit:cover;border-radius:10px"><div class="hint" style="margin:0"><b style="color:var(--text)">${st.manual ? '직접 입력으로 찾음' : '읽은 글씨'}</b><br>${esc(st.manual ? (st.manual.factory || '') + ' ' + (st.manual.ct || '') : readTxt)}</div></div>`;
-  if(!res.boxes.length) h += `<div style="margin-top:10px;font-weight:900;color:var(--err)">⚠ 맞는 박스를 못 찾았어요 — 아래 [직접 입력]으로 공장·C/T 번호를 넣어주세요</div>`;
+  if(!res.boxes.length) h += buMode === 'lbl' ? `<div style="margin-top:10px;font-weight:900;color:var(--err)">⚠ 박스목록에 없어요 — 아래 [직접 입력]으로 다시 찾거나, [직접 만들기]에 품목을 적어 라벨을 뽑으세요</div>` : `<div style="margin-top:10px;font-weight:900;color:var(--err)">⚠ 맞는 박스를 못 찾았어요 — 아래 [직접 입력]으로 공장·C/T 번호를 넣어주세요</div>`;
   else h += `<div style="margin-top:10px;font-weight:900">① 박스 ${res.boxes.length > 1 ? '<span class="hint" style="font-weight:700">— 맞는 박스를 눌러주세요</span>' : ''}</div>` + res.boxes.slice(0, 4).map((b, i) => `<div class="bo-box${i === st.pickBox ? ' on' : ''}${b.out ? ' out' : ''}" data-bi="${i}">
       <b>${esc(b.factory)}-${esc(b.no)}</b> <span class="hint" style="margin:0">출하 ${esc(md(b.ship) || '-')} · 입고 ${esc(md(b.inDate))}</span>${b.out ? ` <span class="bo-st" style="background:#FEE2E2;color:#991B1B">이미 출고 ${esc(b.outInfo)}</span>` : i === 0 && b.sc >= 60 ? ' <span class="bo-st" style="background:#DCFCE7;color:#166534">글씨와 맞음</span>' : ''}
       <div class="l">${lineTxt(b)}${b.lines.length > 1 ? ' <span class="bo-st" style="background:#FEF3C7;color:#92400E">합본</span>' : ''}</div></div>`).join('');
@@ -1838,7 +1847,17 @@ function boRenderPick(){
     <div id="boMan" style="display:${st.showMan || !res.boxes.length ? '' : 'none'};margin-top:6px;border:1.5px dashed #94A3B8;border-radius:10px;padding:8px">
       <div>${(res.factories || []).map(f => `<span class="bo-chip${(st.manFac || r.factory) === f ? ' on' : ''}" data-fac="${esc(f)}">${esc(f)}</span>`).join('')}</div>
       <div style="display:flex;gap:8px;margin-top:8px"><input type="text" id="boCt" inputmode="numeric" placeholder="C/T 번호" value="${esc(st.manCt || r.ct || '')}" style="font-size:20px;font-weight:900;padding:8px"><button type="button" class="btn primary" id="boManGo" style="padding:8px 14px">찾기</button></div></div>`;
-  if(box && !box.out){
+  if(buMode === 'lbl'){
+    if(box){
+      const tot = box.lines.reduce((a, l) => a + (Number(l.qty) || 0), 0);
+      h += `<div style="margin-top:12px;font-weight:900">② 새로 뽑을 라벨</div>
+        <div class="bo-box on" style="cursor:default"><b>${esc(box.factory)} ${esc(box.no)}번</b> <span class="hint" style="margin:0">${box.ship ? esc(box.ship) + ' 출하 · ' : ''}${box.lines.length}품목 ${fmt(tot)}개</span>
+        <div class="l" style="font-family:monospace">${box.lines.map(l => `${esc(l.code)} ×${fmt(l.qty)}`).join('<br>')}</div></div>
+        ${box.out ? `<div class="hint" style="color:#B45309;font-weight:800">이미 박스째 출고된 박스예요 — 그래도 라벨은 뽑을 수 있어요</div>` : ''}
+        <button type="button" class="btn primary" id="lbSend" style="width:100%;margin-top:12px;padding:14px;font-size:17px;background:#6D28D9">🏷 라벨 출력 (메인 컴퓨터)</button>`;
+    }
+    h += lbManHtml(st, !box);
+  } else if(box && !box.out){
     h += `<div style="margin-top:12px;font-weight:900">② 보낼 전표 <span class="hint" style="font-weight:700">— 이 박스 품번이 든 전표 (검수 중 먼저)</span></div>`;
     h += slips.length ? slips.slice(0, 6).map(s => `<div class="bo-box${s.key === st.pickSlip ? ' on' : ''}" data-sk="${esc(s.key)}"><b>${esc(s.company)}</b> <span class="hint" style="margin:0">${esc(s.key)}</span> ${s.insp ? `<span class="bo-st" style="background:#DBEAFE;color:#1E3A8A">💻 검수 중 · ${esc(s.insp)}</span>` : '<span class="bo-st" style="background:#F1F5F9;color:#475569">아직 안 엶</span>'}
         <div class="l">${codes.filter(c => s.need[c]).map(c => `${esc(c)} 필요 <b>${fmt(s.need[c])}</b>`).join(' · ')}</div></div>`).join('')
@@ -1855,6 +1874,106 @@ function boRenderPick(){
   $('boManGo').onclick = () => { const ct = $('boCt').value.replace(/\D/g, ''); if(!ct){ $('boCt').focus(); return; } st.manCt = ct; st.showMan = true; boFind({ factory: st.manFac || '', ct, date: '' }); };
   $('boAgain').onclick = boReset;
   if($('boSend')) $('boSend').onclick = boSend;
+  if($('lbSend')) $('lbSend').onclick = lbSend;
+  if(buMode === 'lbl') lbManBind(st);
+}
+
+/* ---------- 12/08: 🏷 라벨출력 — 글씨 읽어 찾은 박스(박스목록 기준)로 재발행 QR 라벨 요청 → 메인 컴퓨터 labelprint.html이 뽑음 ---------- */
+let lbServer = [];
+// 12/08: 박스목록에 없는 박스 — 공장·번호·출하일 + 품목(자동완성)·수량을 직접 적어서 라벨 만들기 (부착용, 다른 기록 없음)
+function lbManInit(st){
+  if(st.lbMan) return st.lbMan;
+  const r = st.read || {};
+  const lines = (st.qr && st.qr.items && st.qr.items.length) ? st.qr.items.map(i => { const m = misItemOf(i.code, ''); return { code: i.code, text: `${m.style} ${m.size} · ${i.code}`.trim(), qty: i.qty }; })
+    : [{ code: '', text: (r.styles && r.styles[0]) || '', qty: '' }];
+  st.lbMan = { fac: r.factory || '', no: r.ct || '', ship: r.date || '', lines };
+  return st.lbMan;
+}
+function lbManHtml(st, open){
+  const m = lbManInit(st), show = open || st.lbManOpen;
+  return `<div style="margin-top:10px"><a href="#" id="lbManT" style="font-size:13px;font-weight:800;color:#6D28D9">✍ 박스목록 없이 직접 만들기${open ? ' (박스목록에 없는 박스)' : ''}</a></div>
+  <div id="lbMan" style="display:${show ? '' : 'none'};margin-top:6px;border:1.5px dashed #A78BFA;border-radius:10px;padding:10px">
+    <div style="display:grid;grid-template-columns:auto 1fr auto 1fr;gap:6px;align-items:center">
+      <span class="hint" style="margin:0">공장</span><input type="text" id="lmFac" value="${esc(m.fac)}" placeholder="YY" style="padding:7px;font-size:15px;min-width:0">
+      <span class="hint" style="margin:0">번호</span><input type="text" id="lmNo" inputmode="numeric" value="${esc(m.no)}" placeholder="7" style="padding:7px;font-size:15px;min-width:0">
+      <span class="hint" style="margin:0">출하</span><input type="text" id="lmShip" value="${esc(m.ship)}" placeholder="2026.11.01" style="grid-column:2 / -1;padding:7px;font-size:15px;min-width:0">
+    </div>
+    <div style="margin-top:8px;font-weight:800;font-size:14px">품목 <span class="hint" style="font-weight:700">— 품번·사이즈를 치면 목록이 떠요 (예: 8027 L)</span></div>
+    <div id="lmLines">${m.lines.map((l, i) => `<div style="display:flex;gap:6px;margin-top:6px;align-items:flex-start"><div style="flex:1;min-width:0;position:relative">
+        <input type="text" data-lmt="${i}" value="${esc(l.text)}" placeholder="품번 사이즈 또는 품목코드" autocomplete="off" style="width:100%;padding:7px;font-size:15px${l.code ? ';border-color:#16A34A' : ''}">
+        <div data-lmac="${i}" style="position:absolute;left:0;right:0;top:100%;z-index:5;background:#fff;border:1px solid #CBD5E1;border-radius:8px;box-shadow:0 6px 18px rgba(0,0,0,.15);display:none"></div></div>
+        <input type="text" data-lmq="${i}" inputmode="numeric" value="${esc(l.qty)}" placeholder="수량" style="width:64px;padding:7px;font-size:15px">
+        <button type="button" class="btn ghost" data-lmx="${i}" style="padding:6px 10px">✕</button></div>`).join('')}</div>
+    <button type="button" class="btn ghost" id="lmAdd" style="width:100%;margin-top:8px;padding:8px">+ 품목 추가 (합본)</button>
+    <div id="lmErr" class="hint" style="color:var(--err);font-weight:800;margin-top:6px"></div>
+    <button type="button" class="btn primary" id="lmSend" style="width:100%;margin-top:8px;padding:13px;font-size:16px;background:#6D28D9">🏷 직접 만든 라벨 출력 (메인 컴퓨터)</button>
+  </div>`;
+}
+function lbManBind(st){
+  const m = lbManInit(st), R = $('buResult');
+  if(!$('lbManT')) return;
+  $('lbManT').onclick = e => { e.preventDefault(); st.lbManOpen = $('lbMan').style.display === 'none'; $('lbMan').style.display = st.lbManOpen ? '' : 'none'; };
+  $('lmFac').oninput = () => { m.fac = $('lmFac').value.trim().toUpperCase(); };
+  $('lmNo').oninput = () => { m.no = $('lmNo').value.replace(/\D/g, ''); };
+  $('lmShip').oninput = () => { m.ship = $('lmShip').value.trim(); };
+  R.querySelectorAll('[data-lmt]').forEach(el => {
+    const i = Number(el.dataset.lmt), ac = R.querySelector(`[data-lmac="${i}"]`);
+    el.oninput = () => {
+      const v = el.value.trim(); m.lines[i].text = el.value; m.lines[i].code = '';
+      el.style.borderColor = '';
+      const exact = v.toUpperCase().replace(/\s/g, '');
+      if(/^[A-Z0-9]{11}$/.test(exact)){ m.lines[i].code = exact; el.style.borderColor = '#16A34A'; }
+      const list = misMatch(v);
+      ac.innerHTML = list.map((x, k) => `<div data-k="${k}" style="padding:8px 10px;border-bottom:1px solid #F1F5F9;cursor:pointer"><b>${esc(x.style)} ${esc(x.size)}</b> <span class="hint" style="margin:0">${esc(x.code)}</span></div>`).join('');
+      ac.style.display = list.length ? '' : 'none';
+      ac.querySelectorAll('[data-k]').forEach(d => d.onmousedown = ev => { ev.preventDefault(); const x = list[Number(d.dataset.k)];
+        m.lines[i].code = x.code; m.lines[i].text = `${x.style} ${x.size} · ${x.code}`; el.value = m.lines[i].text; el.style.borderColor = '#16A34A'; ac.style.display = 'none';
+        const q = R.querySelector(`[data-lmq="${i}"]`); if(q && !q.value) q.focus(); });
+    };
+    el.onblur = () => setTimeout(() => { ac.style.display = 'none'; }, 150);
+  });
+  R.querySelectorAll('[data-lmq]').forEach(el => el.oninput = () => { m.lines[Number(el.dataset.lmq)].qty = el.value.replace(/\D/g, ''); });
+  R.querySelectorAll('[data-lmx]').forEach(el => el.onclick = () => { m.lines.splice(Number(el.dataset.lmx), 1); if(!m.lines.length) m.lines.push({ code: '', text: '', qty: '' }); st.lbManOpen = true; boRenderPick(); });
+  $('lmAdd').onclick = () => { m.lines.push({ code: '', text: '', qty: '' }); st.lbManOpen = true; boRenderPick(); };
+  $('lmSend').onclick = async () => {
+    const err = t => { $('lmErr').textContent = t; };
+    if(!m.no) return err('박스 번호를 넣어주세요');
+    const items = m.lines.filter(l => l.code || l.text.trim() || l.qty);
+    if(!items.length) return err('품목을 하나 이상 넣어주세요');
+    const bad = items.find(l => !l.code); if(bad) return err(`"${bad.text || '빈 칸'}" — 목록에서 품목을 골라주세요 (또는 품목코드 11자리)`);
+    const noQty = items.find(l => !(Number(l.qty) > 0)); if(noQty) return err(`${noQty.code} 수량을 넣어주세요`);
+    const b = $('lmSend'); b.disabled = true; b.textContent = '보내는 중…';
+    try{
+      const res = await postJsonRetry({ type: 'labelPrintAdd', clientId: 'M' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+        factory: m.fac, boxNo: m.no, ship: m.ship, items: items.map(l => ({ code: l.code, qty: Number(l.qty) })), src: '재고조회(직접)', who: adjWho() });
+      if(!res.ok) throw new Error(res.error || '저장 실패');
+      if(navigator.vibrate) navigator.vibrate(80);
+      boReset(); $('buTip').textContent = `✔ ${m.fac} ${m.no}번 라벨 요청 · 메인 컴퓨터에서 10초 안에 나와요 — 다음 마대를 찍으세요`;
+      buLoadServer();
+    }catch(e){ b.disabled = false; b.textContent = '다시 보내기'; err('라벨 요청 실패: ' + e.message); }
+  };
+}
+async function lbSend(){
+  const st = boState; const box = st && st.res && st.res.boxes[st.pickBox];
+  if(!box) return;
+  const b = $('lbSend'); b.disabled = true; b.textContent = '보내는 중…';
+  try{
+    const res = await postJsonRetry({ type: 'labelPrintAdd', clientId: 'S' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+      factory: box.factory, boxNo: box.no, ship: box.ship || '', items: box.lines.map(l => ({ code: l.code, qty: l.qty })), src: '재고조회', who: adjWho() });
+    if(!res.ok) throw new Error(res.error || '저장 실패');
+    if(navigator.vibrate) navigator.vibrate(80);
+    boReset(); $('buTip').textContent = `✔ ${box.factory} ${box.no}번 라벨 요청 · 메인 컴퓨터에서 10초 안에 나와요 — 다음 마대를 찍으세요`;
+    buLoadServer();
+  }catch(e){ b.disabled = false; b.textContent = '다시 보내기'; alert('라벨 요청 실패: ' + e.message); }
+}
+function lbRenderList(){
+  const rows = lbServer || [];
+  const wait = rows.filter(r => r.status === '대기'), ok = rows.filter(r => r.status === '인쇄됨');
+  $('buStWait').querySelector('b').textContent = wait.length; $('buStOk').querySelector('b').textContent = ok.length; $('buStBad').querySelector('b').textContent = 0;
+  $('buListTitle').textContent = BU_MODE.lbl.list;
+  if(!rows.length){ $('buList').textContent = '아직 없어요'; return; }
+  $('buList').innerHTML = rows.slice(0, 60).map(r => `<div class="bu-row"><div style="flex:1;min-width:0"><b style="color:var(--text)">${esc(r.factory)} ${esc(r.boxNo)}번</b>${r.status === '인쇄됨' ? `<span class="bu-tag bu-ok">✔ 인쇄됨 ${esc(r.printedAt || '')}</span>` : '<span class="bu-tag bu-wait">🖨 메인 컴퓨터 대기</span>'}
+    <div>${(r.items || []).map(x => esc(x.code) + ' ' + x.qty).join(', ')} · ${esc(r.at)} ${esc(r.src || '')} ${esc(r.who || '')}</div></div></div>`).join('');
 }
 async function boSend(){
   const st = boState; const box = st.res.boxes[st.pickBox]; const sl = st.res.slips.find(s => s.key === st.pickSlip);
