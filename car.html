@@ -61,10 +61,36 @@ async function api(body) {
   return data;
 }
 
+// 허브에서 들어올 때(QR 없이): 이 휴대폰에서 QR로 한 번이라도 들어온 차량을 골라서 바로 점검
+const RECENT_KEY = 'carRecent';
+const recentCars = () => { try { return JSON.parse(localStorage.getItem(RECENT_KEY) || '[]'); } catch (e) { return []; } };
+function rememberCar(car) {
+  try {
+    const list = recentCars().filter(x => x.v !== auth.carId);
+    list.unshift({ v: auth.carId, k: auth.key, name: car.name || '', plate: car.plate || '' });
+    localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, 6)));
+  } catch (e) {}
+}
+function pickCar() {
+  const list = recentCars();
+  $('mode').textContent = '차량 점검';
+  $('title').textContent = '차량을 골라 주세요';
+  $('sub').textContent = '';
+  $('main').innerHTML = list.length
+    ? `<section><h2>이 휴대폰에서 점검했던 차량</h2>${list.map((c, i) => `<button data-i="${i}">${esc(c.name)}${c.plate ? ' · ' + esc(c.plate) : ''}</button>`).join('')}
+       <div class="sub">다른 차량은 차에 붙은 QR을 휴대폰 카메라로 찍어서 들어와 주세요. 한 번 들어온 차량은 다음부터 여기서 바로 고를 수 있어요.</div></section>`
+    : `<section><h2>차에 붙은 QR을 찍어서 들어와 주세요</h2><div class="sub">휴대폰 카메라로 차량 QR을 찍으면 점검 화면이 열립니다. 한 번 들어온 차량은 다음부터 허브에서 바로 고를 수 있어요.</div></section>`;
+  $('main').querySelectorAll('button[data-i]').forEach(b => b.onclick = () => {
+    const c = list[Number(b.dataset.i)];
+    location.search = '?' + new URLSearchParams({ v: c.v, k: c.k });
+  });
+}
+
 async function load() {
   try {
-    if (!auth.carId || !auth.key) throw new Error('차량에 붙은 QR을 찍어서 들어와 주세요.');
+    if (!auth.carId || !auth.key) { pickCar(); return; }
     info = await api({ action: 'vehicle' });
+    rememberCar(info.car);
     start('check');
   } catch (e) {
     $('title').textContent = '열 수 없습니다';
