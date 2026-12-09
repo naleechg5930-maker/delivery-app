@@ -114,7 +114,8 @@ function render() {
   <section><h2>🔧 정비 필요</h2>
     ${alerts.length ? alerts.map(({ c, m }) => mtRow(m, c.name + ' · ')).join('') : '<div class="sub">지났거나 곧 다가오는 정비가 없습니다.</div>'}
     ${unset ? `<div class="sub">⚠ '마지막 정비 km'를 안 넣은 항목 ${unset}개는 추정으로만 계산돼서 여기 알림에는 안 떠요 — 차량별 [정비 관리]에서 [완료]로 넣어 주세요.</div>` : ''}
-    <button id="presetAll">모든 차량에 기본 정비 항목 넣기 (없는 것만)</button>
+    <div class="two"><button id="presetAll">기본 정비 항목 넣기 (모든 차량)</button><button id="impBtn">📋 예전 정비기록 붙여넣기</button></div>
+    <div id="impBox" class="hidden"></div>
   </section>
   <section><h2>지난주 누락</h2>
     ${lastMissed.length ? lastMissed.map(({ c, m }) => `<div class="row"><b>${esc(c.name)} ${esc(c.driver)}</b><span class="badge bad">${text(m)}</span></div>`).join('') : '<div class="sub">지난주 누락이 없습니다.</div>'}
@@ -149,6 +150,7 @@ function render() {
     sec.querySelector('.mnt').onclick = () => maintPanel(car, panel);
   });
   $('reload').onclick = load;
+  $('impBtn').onclick = () => importBox();
   $('presetAll').onclick = async e => {
     e.target.disabled = true;
     try { const r = await api({ action: 'maintPreset', carId: 'all' }); alert(r.added ? `기본 항목 ${r.added}개를 넣었어요.` : '모든 차량에 기본 항목이 이미 다 있어요.'); load(); }
@@ -207,6 +209,7 @@ function maintPanel(car, panel) {
           <small>${fmt(m.every)}km마다${m.firstKm ? ` (최초 ${fmt(m.firstKm)})` : ''} · ${m.nextKm ? '다음 ' + fmt(m.nextKm) + 'km' : ''}${m.estimated ? ' <span style="color:#9333EA">추정</span>' : m.baseKm != null ? ` · 마지막 ${fmt(m.baseKm)}km${m.baseDate ? ' ' + esc(m.baseDate) : ''}` : ''}</small>${bar(m)}</span>
         <span style="text-align:right;display:flex;flex-direction:column;gap:4px;align-items:flex-end"><small>${left(m)}</small><button class="done" data-name="${esc(m.name)}">완료</button></span></div>`).join('') || '<div class="sub">정비 항목이 없어요. [기본 항목 넣기]를 눌러 주세요.</div>'}
       <div class="sub"><span style="color:#9333EA">추정</span> = 마지막 정비 km를 아직 안 넣어서 '0km부터 주기대로 했다'고 보고 계산한 값이에요. 정비 받은 km를 알면 [완료]로 넣어 주세요.</div>
+      ${(car.history || []).length ? `<details><summary><b>정비 이력 ${car.history.length}건</b></summary>${car.history.map(h => `<div class="sub" style="border-top:1px solid #EEF2F7;padding:6px 0">${esc(h.at.slice(0, 10))} · <b>${esc(h.item)}</b>${h.km ? ' · ' + fmt(h.km) + 'km' : ''}${h.memo ? ' · ' + esc(h.memo) : ''}${h.shop ? ' · ' + esc(h.shop) : ''}${h.cost ? ' · ' + fmt(h.cost) + '원' : ''}</div>`).join('')}</details>` : ''}
       <div class="two"><button class="preset">기본 항목 넣기</button><button class="tog">${editing ? '편집 닫기' : '항목 편집'}</button></div>
       ${editing ? `<div class="mg sub"><span>항목</span><span>주기 (km)</span><span>마지막 정비 km</span><span></span></div>
       ${items.map((m, i) => `<div class="mg" data-i="${i}"><input class="n" value="${esc(m.name)}" placeholder="예: 엔진오일 교체">
@@ -253,6 +256,94 @@ function maintPanel(car, panel) {
     });
   };
   draw();
+}
+
+// 12/09: 예전 정비기록 붙여넣기 — 엑셀(차량번호·담당자·날짜·운행거리·정비 항목·조치·정비처·비용·비고) 복사 → 붙여넣기
+//   · 차량번호는 숫자만 비교 (193러4859 = 193허4859 = 같은 차). 못 찾으면 어느 차인지 고르기
+//   · 엔진오일·타이어 교체 같은 줄은 그 정비 항목의 '마지막 정비 km'를 채움 (더 최근 것만)
+//   · 모든 줄은 정비이력 탭에 남고, km는 '현재 주행거리' 계산에도 쓰임
+const IMP_MAP = [[/엔진\s*오일/, /엔진오일/], [/타이어\s*(교체|위치|로테이션)/, /타이어위치/], [/브레이크\s*(액|오일)/, /브레이크액/],
+  [/에어컨\s*필터|공조/, /에어컨|공조/], [/에어\s*클리너/, /에어클리너필터교체/], [/점화\s*플러그/, /점화플러그/],
+  [/냉각수|부동액/, /냉각수/], [/(미션|변속기)\s*오일/, /변속기/], [/브레이크\s*패드/, /브레이크패드/]];
+const plateKey = p => String(p || '').replace(/\D/g, '');
+function impDate(v) {
+  const m = String(v || '').trim().match(/^(\d{4})[-./년\s]+(\d{1,2})[-./월\s]+(\d{1,2})/);
+  return m ? `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}` : '';
+}
+function impParse(text) {
+  const lines = text.replace(/\r/g, '').split('\n').filter(l => l.trim());
+  let col = { plate: 0, driver: 1, date: 2, km: 3, item: 4, action: 5, shop: 6, cost: 7, memo: 8 };
+  const out = [];
+  lines.forEach(line => {
+    const c = line.split('\t').map(x => x.trim());
+    if (c.some(x => /차량번호/.test(x))) { // 제목 줄로 칸 위치 찾기
+      const f = re => c.findIndex(x => re.test(x));
+      const g = { plate: f(/차량번호/), driver: f(/담당/), date: f(/날짜|일자/), km: f(/운행거리|주행거리|km/i), item: f(/정비\s*항목|증상/), action: f(/조치|수리/), shop: f(/정비처|업체/), cost: f(/비용|금액/), memo: f(/비고/) };
+      Object.keys(g).forEach(k => { if (g[k] >= 0) col[k] = g[k]; });
+      return;
+    }
+    const get = k => c[col[k]] || '';
+    if (!get('plate')) return; // 차량번호 없는 줄(메모 줄)은 건너뜀
+    let item = get('item'), action = get('action');
+    if (/기타\s*정비/.test(item)) item = action && !/기타\s*정비/.test(action) ? action : (get('memo') || '기타 정비');
+    if (/월별\s*기록/.test(item)) item = '주행거리 기록';
+    out.push({ plate: get('plate'), key: plateKey(get('plate')), driver: get('driver'), date: impDate(get('date')), km: kmVal(get('km')),
+      item: item || (kmVal(get('km')) ? '주행거리 기록' : ''), action, shop: get('shop'), cost: get('cost'), memo: get('memo') });
+  });
+  return out;
+}
+function importBox() {
+  const box = $('impBox');
+  box.classList.remove('hidden');
+  const map = {}; // 번호(숫자) → carId
+  data.cars.forEach(c => { if (plateKey(c.plate)) map[plateKey(c.plate)] = c.id; });
+  let rows = [];
+  box.innerHTML = `<div style="display:flex;flex-direction:column;gap:8px;border-top:1px solid #D5DAE3;padding-top:10px">
+    <div class="sub">엑셀에서 제목 줄부터 아래까지 드래그 → 복사(Ctrl+C) → 여기 붙여넣기(Ctrl+V)</div>
+    <textarea id="impText" rows="5" placeholder="차량번호	담당자	날짜	운행거리(km)	발생 증상 / 정비 항목	조치 및 수리 내용	정비처	비용(원)	비고" style="font-family:monospace;font-size:12px"></textarea>
+    <div id="impMap"></div><div id="impPrev"></div>
+    <div class="two"><button id="impClose">닫기</button><button class="primary" id="impGo" disabled>가져오기</button></div></div>`;
+  const carOpts = sel => `<option value="">(건너뛰기)</option>` + data.cars.map(c => `<option value="${esc(c.id)}"${c.id === sel ? ' selected' : ''}>${esc(c.name)}${c.plate ? ' · ' + esc(c.plate) : ''}</option>`).join('');
+  const mapTo = (r, carId) => {
+    const car = data.cars.find(c => c.id === carId); if (!car || !r.km) return '';
+    const text = (r.item + ' ' + r.action).replace(/\s+/g, ' ');
+    for (const [re, target] of IMP_MAP) if (re.test(text)) { const m = (car.maint || []).find(m => target.test(m.name.replace(/\s+/g, ''))); if (m) return m.name; }
+    return '';
+  };
+  const draw = () => {
+    rows = impParse($('impText').value);
+    const keys = [...new Set(rows.map(r => r.key))];
+    $('impMap').innerHTML = keys.length ? `<b>차량번호 → 차량</b>` + keys.map(k => {
+      const names = [...new Set(rows.filter(r => r.key === k).map(r => r.plate))].join(' / ');
+      return `<div class="row" style="flex-wrap:nowrap"><span style="min-width:120px">${esc(names)}</span><select data-k="${esc(k)}" style="flex:1">${carOpts(map[k] || '')}</select></div>`;
+    }).join('') : '';
+    $('impMap').querySelectorAll('select').forEach(sel => sel.onchange = () => { map[sel.dataset.k] = sel.value; drawPrev(); });
+    drawPrev();
+  };
+  const drawPrev = () => {
+    const use = rows.filter(r => map[r.key] && r.date);
+    const upd = use.filter(r => mapTo(r, map[r.key]));
+    $('impPrev').innerHTML = rows.length ? `<div class="sub">가져올 줄 <b>${use.length}</b> / ${rows.length}줄 · 정비 항목 '마지막 정비 km' 채움 <b>${upd.length}</b>줄${rows.some(r => !r.date) ? ' · 날짜 없는 줄은 건너뜀' : ''}</div>
+      <div style="max-height:260px;overflow:auto;font-size:12.5px">${rows.map(r => {
+        const car = data.cars.find(c => c.id === map[r.key]), mt = car ? mapTo(r, car.id) : '';
+        const skip = !car || !r.date;
+        return `<div style="border-top:1px solid #EEF2F7;padding:5px 0;${skip ? 'opacity:.45' : ''}">${esc(r.date || '날짜 없음')} · <b>${car ? esc(car.name) : esc(r.plate) + ' (건너뜀)'}</b> · ${esc(r.item)}${r.km ? ' · ' + fmt(r.km) + 'km' : ''}${r.cost ? ' · ' + esc(r.cost) + '원' : ''}${mt ? ` <span class="badge ok" style="padding:1px 7px;font-size:11px">→ ${esc(mt)}</span>` : ''}</div>`;
+      }).join('')}</div>` : '';
+    $('impGo').disabled = !use.length;
+  };
+  $('impText').oninput = draw;
+  $('impClose').onclick = () => { box.classList.add('hidden'); box.innerHTML = ''; };
+  $('impGo').onclick = async e => {
+    const use = rows.filter(r => map[r.key] && r.date);
+    const plates = {};
+    use.forEach(r => { if (!plates[map[r.key]]) plates[map[r.key]] = r.plate; });
+    e.target.disabled = true; e.target.textContent = '가져오는 중…';
+    try {
+      const res = await api({ action: 'maintImport', plates, rows: use.map(r => ({ carId: map[r.key], date: r.date, km: r.km || '', item: r.item, action: r.action, shop: r.shop, cost: r.cost, memo: r.memo, driver: r.driver, maintItem: mapTo(r, map[r.key]) })) });
+      alert(`정비이력 ${res.added}줄 추가${res.skipped ? ` (이미 있거나 날짜 없음 ${res.skipped}줄 건너뜀)` : ''}` + (res.updated.length ? `\n\n마지막 정비 km 채움:\n` + res.updated.join('\n') : ''));
+      load();
+    } catch (err) { e.target.disabled = false; e.target.textContent = '가져오기'; alert(err.message); }
+  };
 }
 
 function recordView(r) {
