@@ -72,6 +72,14 @@ tr.sec td{font-size:11.5pt}
 .xtight .big,.xtight .mbig{height:46mm}.xtight .fn{font-size:50pt}.xtight .fn.long{font-size:36pt}.xtight .rg{font-size:44pt}.xtight .rg small{font-size:28pt}
 .xtight .mfn{font-size:26pt}.xtight .mrg{font-size:24pt}.xtight .sub{margin:2mm 0 2mm}
 .xtight table{font-size:7.5pt}.xtight th{padding:.8mm 2mm}.xtight td{padding:.15mm 2mm}.xtight td.c{font-size:8.5pt}.xtight td.no{font-size:9pt}.xtight td.q{font-size:8pt}.xtight tr.sec td{font-size:8pt;padding:.5mm 2mm}
+/* 12/09: 완전분배 품번 표시 — 노란 바탕 + ★ (흑백 인쇄에서도 ★로 보이게) */
+tr.ex td{background:#FFE58F;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+tr.ex td.c{font-weight:900}
+.exn{display:inline-block;margin-left:2mm;font-weight:900;font-size:.85em;white-space:nowrap}
+td.no .exs{display:block;font-size:.8em;line-height:1}
+.subex{text-align:center;font-weight:900;font-size:11pt;margin:-2mm 0 3mm;color:#111}
+.subex b{background:#FFE58F;padding:.5mm 2mm;border-radius:1mm;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+#exinfo{font-weight:700}#exinfo.bad{color:#b00020}
 @media screen{#pages{zoom:.62}}
 @media print{
   body{background:#fff}.bar,#panel,#drop,#msg{display:none!important}
@@ -92,6 +100,8 @@ tr.sec td{font-size:11.5pt}
     <label>합치기 <input type="number" id="mgn" value="4" min="0" style="width:50px">박스 이하인 쪽은 한 장에 모으기 (0 = 안 합침)</label>
     <label>출하일 구분 <select id="dcol" style="font:inherit;padding:2px 4px"></select></label>
     <button id="all" style="border:1px solid #1f2d4d">전체 선택/해제</button>
+    <span id="exinfo">★ 완전분배 목록 받는 중…</span>
+    <button id="exReload" style="border:1px solid #1f2d4d">★ 완전분배 다시 받기</button>
   </div>
   <div class="facs" id="facs"></div><div class="warn" id="warn"></div>
 </div>
@@ -129,6 +139,47 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
 const $=id=>document.getElementById(id);
 const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 let DATA=null, SEL=new Set();
+
+/* 12/09: 완전분배(검수기록 시트 '완전분배' 탭) 품번을 분류표에 ★로 표시
+   - 분류표에는 품목명·규격만 있어서, 서버 재고목록(품목명+규격 → 품번)으로 품번을 찾는다
+   - 완전분배 품번은 11자리 전체 또는 앞자리(계열)로 적을 수 있음 → 검수프로그램과 같은 방식으로 맞춤 */
+const SERVER_URL='https://script.google.com/macros/s/AKfycbzn0Um-dDJXIxorjlU7AnMd4BXV0tzHmwz19GRdobP4V5xDOwDhNt0K9qKcvW9BGE8i/exec';
+let EX={exact:{},prefix:[],n:0,ok:false}, NAME2CODE={};
+const nkey=(n,s)=>(String(n||'')+'|'+String(s||'')).replace(/\s+/g,'').toUpperCase();
+async function loadEx(){
+  $('exinfo').className=''; $('exinfo').textContent='★ 완전분배 목록 받는 중…';
+  try{
+    const [ex,st]=await Promise.all([
+      fetch(SERVER_URL+'?action=getExclusiveAlloc').then(r=>r.json()),
+      fetch(SERVER_URL+'?action=getStockStatus').then(r=>r.json())
+    ]);
+    if(!ex||!ex.ok) throw new Error('완전분배 목록 오류');
+    const idx={exact:{},prefix:[],n:0,ok:true}, pre={};
+    (ex.list||[]).forEach(r=>{
+      const code=String(r.code||'').trim().toUpperCase(), company=String(r.company||'').trim(); if(!code||!company) return;
+      const b=code.length>=11?(idx.exact[code]=idx.exact[code]||[]):(pre[code]=pre[code]||[]);
+      const h=b.find(e=>e.company===company); if(h) h.qty+=Number(r.qty)||0; else b.push({company,qty:Number(r.qty)||0});
+      idx.n++;
+    });
+    idx.prefix=Object.keys(pre).sort((a,b)=>b.length-a.length).map(p=>({p,list:pre[p]}));
+    EX=idx;
+    const m={}; if(st&&st.items) Object.entries(st.items).forEach(([c,v])=>{ if(v&&v.n) m[nkey(v.n,v.s)]=c; });
+    NAME2CODE=m;
+  }catch(e){
+    EX={exact:{},prefix:[],n:0,ok:false};
+    $('exinfo').className='bad'; $('exinfo').textContent='⚠ 완전분배 목록을 못 받았어요 (★ 표시 없이 출력됨) — [다시 받기]';
+    console.warn(e);
+  }
+  render();
+}
+function exFor(name,spec){
+  if(!EX.ok) return null;
+  const code=NAME2CODE[nkey(name,spec)]||(/^[A-Z0-9]{11}$/i.test(String(name).trim())?String(name).trim().toUpperCase():'');
+  if(!code) return null;
+  if(EX.exact[code]) return {code,list:EX.exact[code]};
+  const h=EX.prefix.find(x=>code.startsWith(x.p));
+  return h?{code,list:h.list}:null;
+}
 
 // 12/03: 날짜 칸 → 'YYYY-MM-DD' (엑셀 날짜 숫자 / "2026/11/08 -3" / "2026.11.08" / "20261108" 모두)
 function normDate(v){
@@ -205,7 +256,7 @@ function render(){
   if(!DATA) return;
   const prefix=$('ntp').value||'NT-', ntn=+$('ntn').value||8, otn=+$('otn').value||12;
   const mgn=Math.max(0,parseInt($('mgn').value,10)||0);
-  const warn=[], chunks=[];
+  const warn=[], chunks=[]; let exCount=0;
   // 공장별로 박스 n개씩 나눈 덩어리 (선택한 공장만)
   for(const [key,G] of DATA.fac){
     if(!SEL.has(key)) continue;
@@ -214,21 +265,24 @@ function render(){
     const n=t.nt?ntn:otn, mx=Math.max(...pk.keys());
     const ranges=[]; for(let s=1;s<=mx;s+=n){const e=Math.min(s+n-1,mx); if([...pk.keys()].some(k=>k>=s&&k<=e)) ranges.push([s,e]);}
     ranges.forEach(([s,e],idx)=>{
-      let rows='',cnt=0,tot=0,lines=0;
+      let rows='',cnt=0,tot=0,lines=0; const exBoxes=[];
       for(let no=s;no<=e;no++){
         const its=pk.get(no); if(!its) continue; cnt++;
         const bt=its.reduce((x,i)=>x+i.qty,0); tot+=bt;
+        const exs=its.map(i=>exFor(i.name,i.spec)); const anyEx=exs.some(Boolean);
+        if(anyEx){ exBoxes.push(no); exCount+=exs.filter(Boolean).length; }
         its.forEach((i,k)=>{lines++;
-          rows+='<tr'+(k?'':' class="top"')+'>'+(k?'':`<td class="no" rowspan="${its.length}">${no}</td>`)+
-          `<td class="c">${esc(i.name)}</td><td>${esc(i.spec)}</td><td class="q">${i.qty.toLocaleString()}</td>`+
+          const x=exs[k], cls=[k?'':'top',x?'ex':''].filter(Boolean).join(' ');
+          rows+='<tr'+(cls?` class="${cls}"`:'')+'>'+(k?'':`<td class="no" rowspan="${its.length}">${no}${anyEx?'<span class="exs">★</span>':''}</td>`)+
+          `<td class="c">${x?'★ ':''}${esc(i.name)}</td><td>${esc(i.spec)}${x?`<span class="exn">완전분배 ${esc(x.list.map(e=>e.company+' '+e.qty).join(', '))}</span>`:''}</td><td class="q">${i.qty.toLocaleString()}</td>`+
           (k?'':`<td class="q" rowspan="${its.length}">${bt.toLocaleString()}</td>`)+'</tr>';});
       }
-      chunks.push({f,d,multi,s,e,rows,cnt,tot,lines,idx,of:ranges.length,nt:t.nt});
+      chunks.push({f,d,multi,s,e,rows,cnt,tot,lines,idx,of:ranges.length,nt:t.nt,exBoxes});
     });
   }
   const head='<thead><tr><th>박스</th><th>품목명</th><th>규격</th><th>수량</th><th>박스합계</th></tr></thead>';
   const one=c=>`<section class="page" data-fac="${esc(c.f)}"><div class="big"><div class="fn${c.f.length>4?' long':''}">${esc(c.f)}</div>${c.d?`<div class="dt${c.multi?' multi':''}">${md(c.d)} 출하</div>`:''}<div class="rg">${c.s}<small>~</small>${c.e}</div></div>`+
-    `<div class="sub">${esc(DATA.period)}${c.d?` &nbsp;|&nbsp; 출하 ${c.d.replace(/-/g,'.')}`:''} &nbsp;|&nbsp; 박스 ${c.cnt}개 &nbsp;|&nbsp; 합계 ${c.tot.toLocaleString()}장 &nbsp;|&nbsp; ${c.idx+1}/${c.of}쪽</div><table>${head}${c.rows}</table></section>`;
+    `<div class="sub">${esc(DATA.period)}${c.d?` &nbsp;|&nbsp; 출하 ${c.d.replace(/-/g,'.')}`:''} &nbsp;|&nbsp; 박스 ${c.cnt}개 &nbsp;|&nbsp; 합계 ${c.tot.toLocaleString()}장 &nbsp;|&nbsp; ${c.idx+1}/${c.of}쪽</div>${c.exBoxes.length?`<div class="subex"><b>★ 완전분배 품번 있음 — 박스 ${c.exBoxes.join(', ')}</b></div>`:''}<table>${head}${c.rows}</table></section>`;
   // 박스가 mgn개 이하인 덩어리는 한 장에 모은다 — NT는 NT끼리(박스 ntn개까지), 일반은 일반끼리(박스 otn개까지)
   // (한 장 = 공장 4곳·줄 30줄까지, NT와 일반은 절대 같은 장에 섞지 않음)
   const big=chunks.filter(c=>!(mgn&&c.cnt<=mgn)), small=chunks.filter(c=>mgn&&c.cnt<=mgn);
@@ -250,7 +304,8 @@ function render(){
     html+=`<section class="page"><div class="mbig mb${k}">`+
       gr.list.map(c=>`<div class="mcell"><div class="mfn${c.f.length>4?' long':''}">${esc(c.f)}</div>${c.d?`<div class="mdt${c.multi?' multi':''}">${md(c.d)} 출하</div>`:''}<div class="mrg">${c.s}<small>~</small>${c.e}</div></div>`).join('')+
       `</div><div class="sub">${esc(DATA.period)} &nbsp;|&nbsp; 합본 ${gi+1}/${mTotal} · ${gr.nt?'NT':'일반'} · 묶음 ${k}개 &nbsp;|&nbsp; 박스 ${gr.cnt}개 &nbsp;|&nbsp; 합계 ${gr.tot.toLocaleString()}장</div>`+
-      `<table>${head}`+gr.list.map(c=>`<tr class="sec"><td colspan="5">■ ${esc(c.f)}${c.d?` (${md(c.d)} 출하)`:''} &nbsp; ${c.s}~${c.e} &nbsp;·&nbsp; 박스 ${c.cnt}개 &nbsp;·&nbsp; 합계 ${c.tot.toLocaleString()}장</td></tr>${c.rows}`).join('')+`</table></section>`;
+      (gr.list.some(c=>c.exBoxes.length)?`<div class="subex"><b>★ 완전분배 품번 있음 — ${gr.list.filter(c=>c.exBoxes.length).map(c=>esc(c.f)+' 박스 '+c.exBoxes.join(', ')).join(' / ')}</b></div>`:'')+
+      `<table>${head}`+gr.list.map(c=>`<tr class="sec"><td colspan="5">■ ${esc(c.f)}${c.d?` (${md(c.d)} 출하)`:''} &nbsp; ${c.s}~${c.e} &nbsp;·&nbsp; 박스 ${c.cnt}개 &nbsp;·&nbsp; 합계 ${c.tot.toLocaleString()}장${c.exBoxes.length?' &nbsp;·&nbsp; ★ 완전분배 박스 '+c.exBoxes.join(', '):''}</td></tr>${c.rows}`).join('')+`</table></section>`;
   });
   $('pages').innerHTML=html;
   const pageCount=$('pages').querySelectorAll('.page').length;
@@ -259,6 +314,7 @@ function render(){
   const nf=new Set([...DATA.fac.values()].map(g=>g.f)).size, nsplit=new Set([...DATA.fac.values()].filter(g=>g.multi).map(g=>g.f)).size;
   $('info').textContent=`${DATA.period}  |  공장 ${nf}곳 · 묶음 ${SEL.size}/${DATA.fac.size}개`+(nsplit?` (출하일 달라서 나뉜 공장 ${nsplit}곳)`:'')+`  |  총 ${pageCount}쪽`+(merged.length?`  (박스 ${mgn}개 이하 ${merged.reduce((a,x)=>a+x.list.length,0)}쪽 → ${merged.length}장으로 합침)`:'');
   $('print').disabled=!pageCount;
+  if(EX.ok) $('exinfo').textContent=`★ 완전분배 ${EX.n}줄 받음 · 이 분류표에서 ${exCount}개 품목 표시`;
   // 넘치는 쪽은 글씨를 한 단계씩 줄여서 맞춘다 (기본 → dense → tight)
   document.querySelectorAll('.page').forEach(p=>{
     if(p.scrollHeight>p.clientHeight+2 && !p.classList.contains('dense')) p.classList.add('dense');
@@ -311,4 +367,6 @@ $('reload').onclick=()=>{$('file').value='';$('file').click()};
 $('print').onclick=()=>window.print();
 $('all').onclick=()=>{if(!DATA)return;SEL=SEL.size===DATA.fac.size?new Set():new Set(DATA.fac.keys());facChips();render()};
 ['ntp','ntn','otn','mgn'].forEach(i=>$(i).oninput=render);
+$('exReload').onclick=loadEx;
+loadEx();
 </script></body></html>
