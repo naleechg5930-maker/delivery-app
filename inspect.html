@@ -212,6 +212,9 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   .status-banner.pick{background:radial-gradient(ellipse at center, rgba(37,99,235,0.18), var(--panel)); border-color:#2563EB;}
   .status-banner.pick .verdict{color:#2563EB;}
   .status-banner.warn{background:radial-gradient(ellipse at center, rgba(245,158,11,0.22), var(--panel)); border-color:#F59E0B;}
+  /* 12/09: 등록 안 된 코드 (재고 목록에 아예 없는 코드) — 보라색 */
+  .status-banner.unreg{background:radial-gradient(ellipse at center, rgba(147,51,234,0.30), var(--panel)); border-color:#9333EA;}
+  .status-banner.unreg .verdict{color:#C084FC;}
   .status-banner.warn .verdict{color:#F59E0B;}
   .status-banner.idle .verdict{color:var(--sub);font-size:17px;font-weight:700;}
 
@@ -1695,6 +1698,47 @@ function digitShiftLastChar(code){
   return code.slice(0, -1) + map[last];
 }
 
+/* 12/09: 검수 화면용 상품코드 목록 — 시작할 때 저장해 둔 것부터 쓰고, 10분마다 서버(getStockStatus)에서 새로 받음 */
+let regCodeSet = (() => { try{ const t = JSON.parse(localStorage.getItem('regCodeSet') || 'null'); if(t && Array.isArray(t.codes) && t.codes.length > 100){ const o = {}; t.codes.forEach(c => o[c] = 1); return { items: o, at: t.at }; } }catch(e){} return null; })();
+async function refreshRegCodes(){
+  if(!gasWebhookUrl || window.__sortMode) return; // 분배 화면은 자체적으로 받음
+  try{
+    const res = await fetchWithTimeout(gasWebhookUrl + '?action=getStockStatus', {}, 30000);
+    const d = await res.json();
+    if(d && d.ok && d.items){
+      const codes = Object.keys(d.items);
+      if(codes.length > 100){
+        const o = {}; codes.forEach(c => o[c] = 1);
+        regCodeSet = { items: o, at: Date.now() };
+        try{ localStorage.setItem('regCodeSet', JSON.stringify({ codes, at: Date.now() })); }catch(e){}
+      }
+    }
+  }catch(e){ console.warn('상품코드 목록 받기 실패(이전 목록 사용):', e); }
+}
+setTimeout(refreshRegCodes, 8000);
+setInterval(() => { if(!document.hidden) refreshRegCodes(); }, 10 * 60 * 1000);
+
+/* 12/09: 전체 상품 목록(서버 재고목록: 마감재고 + 입고·이동, 약 1,900개)에 있는 코드인지.
+   true = 있음 / false = 아예 없음(등록 안 된 코드) / null = 목록을 아직 못 받음(판단 안 함) */
+function isRegisteredCode(raw){
+  try{
+    const stk = typeof window.__getSheetStock === 'function' ? window.__getSheetStock() : null; // 분배 화면이면 2분마다 받는 재고
+    const items = (stk && stk.items) || (regCodeSet && regCodeSet.items) || null;               // 검수 화면은 10분마다 받는 코드 목록
+    if(!items) return null;
+    const up = String(raw || '').trim().toUpperCase();
+    const tries = [up];
+    if(up.length > 11 && /^\d+$/.test(up.slice(11))) tries.push(up.slice(0, 11)); // 박스·묶음(품번+수량)
+    tries.slice().forEach(c => {
+      const sh = digitShiftLastChar(c); if(sh) tries.push(sh);
+      if(aliasIndex[c]) tries.push(aliasIndex[c]);
+    });
+    if(tries.some(c => items[c])) return true;
+    // 오늘 판매현황(전표)에 있는 코드도 등록된 것으로 봄
+    if(typeof codeIndex !== 'undefined' && tries.some(c => codeIndex[c])) return true;
+    return false;
+  }catch(e){ return null; }
+}
+
 // 스캔된 원시 바코드값을 실제 품목코드로 변환 (직접 일치 → 별칭표 → 끝자리 보정 순으로 조회)
 function resolveScannedCode(raw){
   const upper = String(raw).trim().toUpperCase();
@@ -2377,6 +2421,16 @@ function processScan(rawCode){
 
   if(!item){
     errCount++;
+    // 12/09: 상품 목록에 아예 없는 코드면 보라색 "등록 안 된 코드" 경고 (라벨 오부착·다른 회사 바코드 등)
+    if(isRegisteredCode(scannedRaw) === false && isRegisteredCode(code) === false){
+      errorSkuDetails.push({ code, qty: 1, type: '등록안된코드' });
+      showBanner('unreg', '등록 안 된 코드', displayCode, '상품 목록에 없는 코드예요 — 라벨·바코드가 잘못 붙었는지 확인하세요', '🟣');
+      showMispickOverlay('등록 안 된 코드', displayCode, '우리 상품 목록에 아예 없는 코드예요. 라벨이 잘못 붙었거나 다른 바코드를 찍었는지 확인하고, 관리자에게 알려주세요', null, 0, { bg: 'rgba(107,33,168,0.97)', icon: '🟣' });
+      addLog(timeStr, displayCode, false, '등록 안 된 코드');
+      playErrSound();
+      updateMiniStats();
+      return;
+    }
     errorSkuDetails.push({ code, qty: 1, type: '미등록품번' });
     showBanner('err', '오피킹', displayCode, '주문서에 없는 품번입니다', '❌');
     showMispickOverlay('오피킹', displayCode, '주문서에 없는 품번입니다');
@@ -2561,9 +2615,12 @@ let mispickOverlayTimer = null;
 // 10/22: 오피킹·초과스캔 등은 [확인]을 마우스로 누를 때까지 다음 스캔을 막는다.
 // 초과스캔이면 그동안 그 품목 스캔 수량을 잠깐 올려서 보여주고(예: 5/4), [확인]을 누르면 원래대로(4/4) 되돌린다.
 let mispickBlocking = false;
-function showMispickOverlay(title, code, desc, overItem, overQty) {
+function showMispickOverlay(title, code, desc, overItem, overQty, opt) {
   const overlay = document.getElementById('mispickFullOverlay');
   if (!overlay) return;
+  // 12/09: 색·아이콘 바꾸기 (등록 안 된 코드 = 보라색). 기본은 빨간색 ⚠️
+  overlay.style.background = (opt && opt.bg) || 'rgba(180,0,0,0.97)';
+  try{ document.getElementById('mispickOverlayIcon').textContent = (opt && opt.icon) || '⚠️'; }catch(e){}
   document.getElementById('mispickOverlayTitle').textContent = title;
   document.getElementById('mispickOverlayCode').textContent = code;
   document.getElementById('mispickOverlayDesc').textContent = desc;
@@ -7031,7 +7088,7 @@ const videoRec = (function(){
 #sortApp .s-split .r .q{ margin-left:auto; font-size:34px; font-weight:900; color:#1E40AF; white-space:nowrap; }
 #sortApp .s-split .r.full .sn{ background:#16A34A; } #sortApp .s-split .r.full{ border-color:#86EFAC; }
 #sortApp .s-big{ border-radius:16px; padding:10px; text-align:center; color:#fff; background:#2563EB; min-height:150px; display:flex; flex-direction:column; justify-content:center; }
-#sortApp .s-big.err{ background:#DC2626; } #sortApp .s-big.done{ background:#16A34A; } #sortApp .s-big.idle{ background:#334155; }
+#sortApp .s-big.err{ background:#DC2626; } #sortApp .s-big.unreg{ background:#7E22CE; } #sortApp .s-big.done{ background:#16A34A; } #sortApp .s-big.idle{ background:#334155; }
 #sortApp .s-big .n{ font-size:96px; font-weight:900; line-height:1; } #sortApp .s-big .t{ font-size:20px; font-weight:900; } #sortApp .s-big .d{ font-size:14px; opacity:.92; margin-top:4px; }
 #sortApp .cells{ display:grid; grid-template-columns:repeat(6,1fr); gap:10px; margin-top:12px; }
 #sortApp .cell{ border:2px solid #cbd5e1; border-radius:12px; padding:9px; background:#fff; min-height:96px; }
@@ -8163,6 +8220,7 @@ const videoRec = (function(){
     })();
     return sheetStockBusy;
   }
+  window.__getSheetStock = () => sheetStock; // 12/09: 검수 화면의 '등록 안 된 코드' 확인에서 씀
   setTimeout(() => refreshSheetStock(30000), 4000);
   setInterval(() => { if(!document.hidden) refreshSheetStock(); }, 2 * 60 * 1000);
   async function getSheetStock(){
@@ -8934,6 +8992,9 @@ const videoRec = (function(){
       let base = t.slice(0, 11);
       if(!codes.has(base)){ try{ if(aliasIndex[base] && codes.has(aliasIndex[base])) base = aliasIndex[base]; }catch(e){} }
       if(codes.has(base)){ c = base; qty = parseInt(t.slice(11), 10) || 1; }
+    }
+    if(!c && isRegisteredCode(t) === false){ // 12/09: 상품 목록에 아예 없는 코드 → 보라색
+      vidNote({ ok:false, code:t, msg:'등록 안 된 코드' }); sortBeep('err'); big('unreg', '🟣', '등록 안 된 코드', t + ' — 상품 목록에 없는 코드예요. 라벨·바코드를 확인하세요'); say('등록 안 된 코드'); logLine(`${t} 🟣 등록 안 된 코드 (상품 목록에 없음)`, true); renderRun(); return;
     }
     if(!c){ vidNote({ ok:false, code:t, msg:'이 묶음에 없는 품번' }); sortBeep('err'); big('err', '✕', '이 묶음에 없는 품번', t); say('없음'); logLine(`${t} ✕ 이 묶음에 없는 품번`, true); renderRun(); return; }
     if(!needHas(c) && cutHas(c)){ exMispick(c); return; } // 11/30: 전부 완전분배로 뺀 품번
