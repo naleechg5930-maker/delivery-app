@@ -246,6 +246,33 @@
     .summary-grid{grid-template-columns:repeat(2,1fr);}
     .search-box input{width:140px;}
   }
+
+  /* ---------- 12/09 엑셀 붙여넣기 (수기 일괄입력) ---------- */
+  .pz-ov{position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:50;display:flex;align-items:flex-start;justify-content:center;padding:30px 14px;overflow:auto;}
+  .pz-box{background:var(--panel);border:1px solid var(--line);border-radius:14px;width:100%;max-width:860px;padding:20px;}
+  .pz-box h3{margin:0 0 4px;font-size:17px;}
+  .pz-box .pz-sub{font-size:12px;color:var(--sub);line-height:1.6;margin-bottom:10px;}
+  .pz-box textarea{width:100%;height:150px;background:var(--panel-2);border:1px solid var(--line);color:var(--text);border-radius:8px;padding:10px;font-family:var(--mono);font-size:13px;outline:none;resize:vertical;}
+  .pz-box textarea:focus{border-color:var(--accent);}
+  .pz-opts{display:flex;flex-wrap:wrap;gap:14px;align-items:center;margin:10px 0;font-size:13px;}
+  .pz-opts label{display:flex;align-items:center;gap:6px;cursor:pointer;}
+  .pz-opts input{accent-color:var(--accent);}
+  .pz-sum{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0;}
+  .pz-sum span{background:var(--panel-2);border:1px solid var(--line);border-radius:20px;padding:4px 11px;font-size:12px;}
+  .pz-sum .ok{color:var(--ok);border-color:#1f5a45;}
+  .pz-sum .warn{color:var(--warn);border-color:#5a4a1a;}
+  .pz-sum .bad{color:var(--bad);border-color:#5a2222;}
+  .pz-tbl{max-height:330px;overflow:auto;border:1px solid var(--line);border-radius:8px;}
+  .pz-tbl table{width:100%;border-collapse:collapse;font-size:12px;}
+  .pz-tbl th{position:sticky;top:0;background:var(--panel-2);color:var(--sub);font-weight:600;text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);}
+  .pz-tbl td{padding:6px 8px;border-bottom:1px solid var(--line);}
+  .pz-tbl td.n{text-align:right;font-family:var(--mono);}
+  .pz-tbl td.c{font-family:var(--mono);font-weight:700;}
+  .pz-tbl tr.warn td{background:var(--warn-bg);}
+  .pz-tbl tr.bad td{background:var(--bad-bg);}
+  .pz-tbl tr.skip td{opacity:.45;}
+  .pz-btns{display:flex;gap:8px;justify-content:flex-end;margin-top:12px;}
+  .pz-undo{margin-left:10px;background:var(--panel);color:var(--warn);border:1px solid #5a4a1a;border-radius:6px;padding:3px 9px;font-size:12px;cursor:pointer;}
 </style>
 </head>
 <body>
@@ -280,6 +307,28 @@
     <div id="setupMsg"></div>
   </div>
 
+
+  <!-- ===== 12/09 엑셀 붙여넣기 (수기 일괄입력) ===== -->
+  <div class="pz-ov hidden" id="pasteOverlay">
+    <div class="pz-box">
+      <h3>📋 수기 수량 엑셀 붙여넣기</h3>
+      <div class="pz-sub">엑셀에서 <b>품목코드 칸 ~ 수량 칸</b>을 같이 드래그해서 복사(Ctrl+C) → 아래에 붙여넣기(Ctrl+V).<br>
+        이렇게 다 됩니다: <code>코드 | 수량</code> 두 칸 · <code>SFC001E2SH330</code>처럼 코드에 숫자 붙인 한 칸 · 중간에 품목명/규격 칸이 있어도 (맨 오른쪽 숫자 칸을 수량으로 봄).
+        같은 코드가 여러 줄이면 합쳐서 넣고, 제목 줄은 알아서 건너뜁니다.</div>
+      <textarea id="pasteText" placeholder="여기에 붙여넣기 (Ctrl+V)" spellcheck="false"></textarea>
+      <div class="pz-opts">
+        <span style="color:var(--sub)">이미 스캔한 품목은</span>
+        <label><input type="radio" name="pasteMode" value="add" checked> 더하기 (스캔 + 수기)</label>
+        <label><input type="radio" name="pasteMode" value="set"> 수기 수량으로 바꾸기</label>
+        <label style="margin-left:auto"><input type="checkbox" id="pasteUnknown"> 재고목록에 없는 코드도 넣기</label>
+      </div>
+      <div id="pastePreview"></div>
+      <div class="pz-btns">
+        <button class="btn secondary" type="button" id="pasteCloseBtn">닫기</button>
+        <button class="btn" type="button" id="pasteApplyBtn" disabled>넣기</button>
+      </div>
+    </div>
+  </div>
   <!-- ===== 메인 화면 ===== -->
   <div id="mainScreen" class="hidden">
 
@@ -287,6 +336,7 @@
       <div class="scan-input-row">
         <input type="text" id="scanInput" placeholder="바코드를 스캔하세요 (숫자만 입력하면 수량 배수로 적용)" autocomplete="off">
         <button class="btn secondary" id="undoBtn" title="마지막 스캔 취소">↩ 취소</button>
+        <button class="btn secondary" id="pasteOpenBtn" type="button" title="엑셀에 적어둔 수기 수량을 한 번에 넣기">📋 엑셀 붙여넣기</button>
       </div>
       <div class="multiplier-row" id="multiplierRow">
         <span class="mr-label">현재 수량 배수:</span>
@@ -1378,10 +1428,177 @@
   // 스캔 입력창에 항상 포커스 유지 (다른 입력창/버튼 클릭 시 제외)
   document.addEventListener('click', (e) => {
     if (mainScreen.classList.contains('hidden')) return;
+    if (e.target.closest && e.target.closest('#pasteOverlay')) return; // 12/09 붙여넣기 창 안에서는 포커스 안 뺏음
     const tag = e.target.tagName;
     if (tag === 'INPUT' || tag === 'BUTTON' || tag === 'SPAN') return;
     scanInput.focus();
   });
+
+
+  /* ===================== 12/09 엑셀 붙여넣기 (수기 일괄입력) =====================
+     엑셀에서 복사한 줄(탭으로 칸 구분)을 읽어서 품목코드별로 합친 뒤, 스캔한 것과 똑같이 넣는다.
+     - 코드 칸: 11자리 영문/숫자 (뒤에 숫자가 붙어 있으면 그 숫자가 수량 = 박스 바코드 방식)
+     - SF 바코드(S+13자리)는 SF코드맵으로 변환, NTA 끝자리 7/8/9 → 1/2/3 변환도 스캔과 같게
+     - 수량 칸: 코드 칸 오른쪽에 있는 숫자 칸 중 맨 오른쪽 (1,000 · 30개 같은 것도 인식)
+     - 스캔 로그에 "수기입력"으로 한 줄씩 남음 → ✕로 한 줄씩 취소 가능, 붙여넣기 묶음 전체 취소도 가능 */
+  const pasteOverlay = el('pasteOverlay');
+  const pasteText = el('pasteText');
+  const pastePreview = el('pastePreview');
+  const pasteApplyBtn = el('pasteApplyBtn');
+  let pastePlan = null;
+  let pasteBatchSeq = 0;
+
+  function pasteNum(v){
+    const t = String(v || '').replace(/[,\s]/g, '').replace(/(개|ea|EA|pcs|PCS)$/, '');
+    return /^\d+$/.test(t) ? parseInt(t, 10) : null;
+  }
+  function pasteResolve(code){
+    // 스캔과 같은 순서: 원래 코드 → NTA 변환 코드
+    if (inventoryMap[code]) return { code, item: inventoryMap[code], alt: false };
+    if (/^NTA/.test(code)){
+      const conv = { '7':'1', '8':'2', '9':'3' }[code.slice(-1)];
+      if (conv){ const a = code.slice(0, -1) + conv; if (inventoryMap[a]) return { code: a, item: inventoryMap[a], alt: true, from: code }; }
+    }
+    return { code, item: null, alt: false };
+  }
+  function pasteParseLine(line){
+    let cells = line.split('\t').map(c => c.trim());
+    if (cells.length === 1) cells = line.trim().split(/\s+/);
+    cells = cells.map(c => c.replace(/^"|"$/g, '').trim());
+    if (!cells.some(c => c)) return null; // 빈 줄
+    let ci = -1, code = null, qtyInCode = null;
+    for (let i = 0; i < cells.length; i++){
+      const u = cells[i].toUpperCase().replace(/\s+/g, '');
+      if (/^S\d{13}$/.test(u)){
+        const m = sfMap[u];
+        if (!m) return { err: 'SF코드맵에 없는 바코드 (' + u + ')' };
+        ci = i; code = m.code; break;
+      }
+      if (/^[A-Z0-9]{11}$/.test(u) && /[A-Z]/.test(u)){ ci = i; code = u; break; }
+      if (/^[A-Z0-9]{11}\d+$/.test(u) && /[A-Z]/.test(u.slice(0, 11))){ ci = i; code = u.slice(0, 11); qtyInCode = parseInt(u.slice(11), 10); break; }
+    }
+    if (ci < 0){
+      // 숫자 칸이 없으면 제목 줄로 보고 건너뜀 / 숫자는 있는데 코드가 없으면 코드 오타일 수 있으니 표시
+      return cells.some(c => pasteNum(c) !== null) ? { err: '품목코드(11자리)를 못 찾음' } : { skip: true };
+    }
+    let qty = null;
+    for (let i = cells.length - 1; i > ci; i--){ const n = pasteNum(cells[i]); if (n !== null){ qty = n; break; } }
+    if (qty === null) qty = qtyInCode;
+    if (qty === null) return { err: '수량 칸을 못 찾음', code };
+    if (qty <= 0) return { err: '수량이 0', code };
+    return { code, qty };
+  }
+  function buildPastePlan(){
+    const mode = (document.querySelector('input[name="pasteMode"]:checked') || {}).value || 'add';
+    const takeUnknown = el('pasteUnknown').checked;
+    const lines = pasteText.value.replace(/\r/g, '').split('\n');
+    const byCode = {}, order = [], errors = [];
+    let skipped = 0;
+    lines.forEach((line, idx) => {
+      const r = pasteParseLine(line);
+      if (!r) return;
+      if (r.skip){ skipped++; return; }
+      if (r.err){ errors.push({ no: idx + 1, raw: line.replace(/\t/g, ' | ').slice(0, 80), err: r.err }); return; }
+      const res = pasteResolve(r.code);
+      const k = res.code;
+      if (!byCode[k]){ byCode[k] = { code: k, from: res.alt ? res.from : null, item: res.item, qty: 0, lines: 0 }; order.push(k); }
+      byCode[k].qty += r.qty; byCode[k].lines++;
+    });
+    const rows = order.map(k => {
+      const r = byCode[k];
+      const cur = r.item ? (scanned[k] || 0) : (unknown[k] || 0);
+      const after = mode === 'set' ? r.qty : cur + r.qty;
+      const use = r.item ? true : takeUnknown;
+      return Object.assign(r, { cur, after, delta: after - cur, use });
+    });
+    return { mode, rows, errors, skipped };
+  }
+  function renderPastePreview(){
+    if (!pasteText.value.trim()){ pastePlan = null; pastePreview.innerHTML = ''; pasteApplyBtn.disabled = true; pasteApplyBtn.textContent = '넣기'; return; }
+    const P = pastePlan = buildPastePlan();
+    const ok = P.rows.filter(r => r.item), unk = P.rows.filter(r => !r.item), dup = ok.filter(r => r.cur > 0);
+    const go = P.rows.filter(r => r.use && r.delta !== 0);
+    const sumQty = P.rows.filter(r => r.use).reduce((a, r) => a + r.qty, 0);
+    let h = '<div class="pz-sum">' +
+      '<span class="ok">✅ 넣을 품목 ' + go.length + '개 · 수기 합계 ' + sumQty.toLocaleString() + '개</span>' +
+      (dup.length ? '<span class="warn">⚠ 이미 스캔한 품목 ' + dup.length + '개 (' + (P.mode === 'set' ? '수기 수량으로 바꿈' : '더함') + ')</span>' : '') +
+      (unk.length ? '<span class="warn">⚠ 재고목록에 없는 코드 ' + unk.length + '개' + (el('pasteUnknown').checked ? ' (넣음)' : ' (안 넣음)') + '</span>' : '') +
+      (P.errors.length ? '<span class="bad">❌ 못 읽은 줄 ' + P.errors.length + '개</span>' : '') +
+      (P.skipped ? '<span>제목 등 건너뛴 줄 ' + P.skipped + '개</span>' : '') + '</div>';
+    if (P.rows.length || P.errors.length){
+      h += '<div class="pz-tbl"><table><thead><tr><th>품목코드</th><th>품목</th><th style="text-align:right">수기</th><th style="text-align:right">기존 스캔</th><th style="text-align:right">넣은 뒤</th><th>비고</th></tr></thead><tbody>';
+      P.errors.forEach(e => { h += '<tr class="bad"><td colspan="5">' + e.no + '번째 줄: ' + escapeHtml(e.raw) + '</td><td>' + escapeHtml(e.err) + '</td></tr>'; });
+      P.rows.slice().sort((a, b) => (a.item ? 1 : 0) - (b.item ? 1 : 0) || (b.cur > 0) - (a.cur > 0)).forEach(r => {
+        const label = r.item ? ((r.item.name || '') + ' ' + (r.item.spec || '')).trim() : '';
+        const notes = [];
+        if (!r.item) notes.push('재고목록에 없음');
+        if (r.from) notes.push('NTA변환(' + r.from + ')');
+        if (r.lines > 1) notes.push(r.lines + '줄 합침');
+        if (r.cur > 0) notes.push(P.mode === 'set' ? '스캔 ' + r.cur + ' → 수기 ' + r.qty + '로 바꿈' : '스캔 ' + r.cur + ' + 수기 ' + r.qty);
+        if (r.use && r.delta === 0) notes.push('변화 없음');
+        const cls = !r.use ? 'skip' : (!r.item ? 'warn' : (r.cur > 0 ? 'warn' : ''));
+        h += '<tr class="' + cls + '"><td class="c">' + escapeHtml(r.code) + '</td><td>' + escapeHtml(label) + '</td><td class="n">' + r.qty + '</td><td class="n">' + (r.cur || '') + '</td><td class="n">' + (r.use ? r.after : '-') + '</td><td>' + escapeHtml(notes.join(' · ')) + '</td></tr>';
+      });
+      h += '</tbody></table></div>';
+    }
+    pastePreview.innerHTML = h;
+    pasteApplyBtn.disabled = go.length === 0;
+    pasteApplyBtn.textContent = go.length ? ('넣기 (' + go.length + '품목)') : '넣기';
+  }
+  function openPaste(){
+    if (!inventory.length){ showMsg(mainMsg, 'error', '재고목록을 먼저 불러와주세요.'); return; }
+    pasteOverlay.classList.remove('hidden');
+    renderPastePreview();
+    setTimeout(() => pasteText.focus(), 30);
+  }
+  function closePaste(){ pasteOverlay.classList.add('hidden'); scanInput.focus(); }
+  function applyPaste(){
+    const P = pastePlan || buildPastePlan();
+    const go = P.rows.filter(r => r.use && r.delta !== 0);
+    if (!go.length) return;
+    const batch = 'P' + Date.now() + '-' + (++pasteBatchSeq);
+    if (firstScanTime === null) firstScanTime = Date.now();
+    let total = 0;
+    go.forEach(r => {
+      if (r.item) scanned[r.code] = r.after; else unknown[r.code] = r.after;
+      total += r.delta;
+      scanLog.unshift({
+        id: ++logIdCounter, raw: '(수기) ' + r.code + ' ' + r.qty, productCode: r.code, qty: r.delta,
+        type: P.mode === 'set' && r.cur > 0 ? '수기입력(바꾸기 ' + r.cur + '→' + r.after + ')' : '수기입력' + (r.from ? ' · NTA변환(' + r.from + ')' : ''),
+        ok: true, matched: !!r.item, label: r.item ? ((r.item.name ? r.item.name + ' ' : '') + (r.item.spec || '')).trim() : null,
+        time: Date.now(), removed: false, batch
+      });
+    });
+    saveSession();
+    renderAll();
+    pasteText.value = '';
+    pastePlan = null;
+    closePaste();
+    showLastScan('ok', '수기 붙여넣기 ' + go.length + '품목 · ' + (total >= 0 ? '+' : '') + total.toLocaleString() + '개 넣음', '📋 엑셀');
+    lastScanEl.insertAdjacentHTML('beforeend', '<button type="button" class="pz-undo" data-batch="' + batch + '">↩ 이번 붙여넣기 전체 취소</button>');
+    playAlertTone('pass');
+  }
+  function undoPasteBatch(batch){
+    const list = scanLog.filter(l => l.batch === batch && !l.removed);
+    if (!list.length) return;
+    if (!confirm('방금 붙여넣은 ' + list.length + '품목을 전부 취소할까요?')) return;
+    list.forEach(l => {
+      l.removed = true;
+      if (l.matched) scanned[l.productCode] = Math.max(0, (scanned[l.productCode] || 0) - l.qty);
+      else unknown[l.productCode] = Math.max(0, (unknown[l.productCode] || 0) - l.qty);
+    });
+    saveSession();
+    renderAll();
+    showLastScan('warn', '수기 붙여넣기 ' + list.length + '품목을 취소했습니다.', '📋 엑셀');
+  }
+  el('pasteOpenBtn').addEventListener('click', openPaste);
+  el('pasteCloseBtn').addEventListener('click', closePaste);
+  pasteApplyBtn.addEventListener('click', applyPaste);
+  pasteText.addEventListener('input', renderPastePreview);
+  el('pasteUnknown').addEventListener('change', renderPastePreview);
+  document.querySelectorAll('input[name="pasteMode"]').forEach(r => r.addEventListener('change', renderPastePreview));
+  pasteOverlay.addEventListener('keydown', e => { if (e.key === 'Escape') closePaste(); });
+  lastScanEl.addEventListener('click', e => { const b = e.target.closest('.pz-undo'); if (b) undoPasteBatch(b.dataset.batch); });
 
   /* ===================== 초기 로드 ===================== */
   (async function init(){
