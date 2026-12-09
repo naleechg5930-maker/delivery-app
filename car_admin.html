@@ -43,6 +43,10 @@ main{max-width:760px}
 .qrpage .t3{font-size:5.5mm;font-weight:700;margin-top:1mm}
 .qrpage .q{width:78mm;height:78mm}.qrpage .q img,.qrpage .q canvas{width:78mm!important;height:78mm!important;image-rendering:pixelated}
 .qrpage .t4{font-size:4.2mm;font-weight:700;line-height:1.5}
+.mt{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 12px;border-radius:9px;font-size:14px;font-weight:700}
+.mt.due{background:#FDE2E2;color:#991B1B}.mt.soon{background:#FFF1DC;color:#92400E}.mt.ok{background:#EEF2F7;color:#334155;font-weight:500}.mt.unset{background:#F3F4F6;color:#6B7280;font-weight:500}
+.mt small{font-weight:500;text-align:right}.mt button{min-height:34px;padding:0 10px;font-size:13px}
+.mg{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr) minmax(0,1fr) 34px;gap:6px;align-items:center}.mg input{min-height:38px;padding:6px 8px}.mg .x{min-height:34px;padding:0;color:#B91C1C;border-color:#FCA5A5}
 .lnk{display:flex;align-items:center;justify-content:center;padding:12px;border-radius:10px;border:1px solid #16A34A;background:#F0FDF4;color:#166534;font-weight:700;text-decoration:none;font-size:15px}
 @page{size:100mm 150mm;margin:0}
 @media print{header,main>*:not(#qrSheet){display:none!important}body{background:#fff;margin:0}main{padding:0;max-width:none;gap:0}#qrSheet{border:0;padding:0;background:none;display:block!important;gap:0}#qrSheet>button,#qrSheet>.sub{display:none!important}.qrpage{border:0;border-radius:0;margin:0;height:149mm;break-after:page;page-break-after:always}.qrpage:last-child{break-after:auto;page-break-after:auto}}
@@ -100,8 +104,18 @@ function render() {
     ${data.sheetUrl ? `<a class="lnk" href="${esc(data.sheetUrl)}" target="_blank" rel="noopener">🔗 기록 시트 열기</a>` : ''}
     ${data.folderUrl ? `<a class="lnk" href="${esc(data.folderUrl)}" target="_blank" rel="noopener">📁 사진 폴더 열기</a>` : ''}</div>`
     : '<div class="sub">기록 시트 주소를 받지 못했어요 — 차량점검 서버를 새 버전으로 배포해 주세요.</div>';
+  // 12/09: 정비 필요(지남·곧) 모아 보기
+  const alerts = [];
+  data.cars.forEach(c => (c.maint || []).forEach(m => { if (!m.estimated && (m.status === 'due' || m.status === 'soon')) alerts.push({ c, m }); }));
+  alerts.sort((a, b) => a.m.remain - b.m.remain);
+  const unset = data.cars.reduce((n, c) => n + (c.maint || []).filter(m => m.baseKm == null).length, 0);
   $('main').innerHTML = `
   ${links}
+  <section><h2>🔧 정비 필요</h2>
+    ${alerts.length ? alerts.map(({ c, m }) => mtRow(m, c.name + ' · ')).join('') : '<div class="sub">지났거나 곧 다가오는 정비가 없습니다.</div>'}
+    ${unset ? `<div class="sub">⚠ '마지막 정비 km'를 안 넣은 항목 ${unset}개는 추정으로만 계산돼서 여기 알림에는 안 떠요 — 차량별 [정비 관리]에서 [완료]로 넣어 주세요.</div>` : ''}
+    <button id="presetAll">모든 차량에 기본 정비 항목 넣기 (없는 것만)</button>
+  </section>
   <section><h2>지난주 누락</h2>
     ${lastMissed.length ? lastMissed.map(({ c, m }) => `<div class="row"><b>${esc(c.name)} ${esc(c.driver)}</b><span class="badge bad">${text(m)}</span></div>`).join('') : '<div class="sub">지난주 누락이 없습니다.</div>'}
   </section>
@@ -110,7 +124,9 @@ function render() {
       <span class="badge ${full(c) ? 'ok' : 'none'}">이번 주 ${now(c)}${full(c) ? ' 완료' : ''}</span></div>
     <div class="sub">${c.weekMode ? `${esc(c.weekMode)} (${md(c.week)}~${md(c.weekEnd)})` : esc(c.mode) + ' 점검'} · 담당 ${esc(c.driver) || '미입력'} · 마지막 점검 ${esc(c.lastAt) || '없음'}</div>
     ${c.missed.length ? `<details><summary><span class="badge bad">지난 누락 ${c.missed.length}주</span></summary>${c.missed.map(m => `<div class="sub">${md(m.week)}~${md(m.end)} : ${text(m)}</div>`).join('')}</details>` : ''}
-    <div class="row"><button class="rec">기록 보기</button><button class="edit">차량 정보 수정</button></div>
+    <div class="sub">현재 주행거리 <b>${c.lastKm ? fmt(c.lastKm) + ' km' : '기록 없음'}</b>${c.lastKmAt ? ' (' + esc(c.lastKmAt) + ')' : ''}</div>
+    ${(c.maint || []).filter(m => !m.estimated && (m.status === 'due' || m.status === 'soon')).map(m => mtRow(m, '')).join('')}
+    <div class="row"><button class="rec">기록 보기</button><button class="mnt">정비 관리</button><button class="edit">차량 정보 수정</button></div>
     <div class="panel"></div>
   </section>`).join('')}
   <section><h2>새 흠집 신고</h2><div id="damages">${data.damages.length ? '' : '<div class="sub">신고가 없습니다.</div>'}</div></section>
@@ -130,9 +146,113 @@ function render() {
       } catch (e) { panel.textContent = e.message; }
     };
     sec.querySelector('.edit').onclick = () => editForm(car, panel);
+    sec.querySelector('.mnt').onclick = () => maintPanel(car, panel);
   });
   $('reload').onclick = load;
+  $('presetAll').onclick = async e => {
+    e.target.disabled = true;
+    try { const r = await api({ action: 'maintPreset', carId: 'all' }); alert(r.added ? `기본 항목 ${r.added}개를 넣었어요.` : '모든 차량에 기본 항목이 이미 다 있어요.'); load(); }
+    catch (err) { e.target.disabled = false; alert(err.message); }
+  };
   $('qrBtn').onclick = makeQr;
+}
+
+const fmt = n => Number(n).toLocaleString('ko-KR');
+const kmVal = v => { const n = Number(String(v || '').replace(/[^0-9.]/g, '')); return isFinite(n) && n > 0 ? Math.round(n) : 0; };
+// 12/09: 정비 항목 한 줄 (상태별 색)
+function mtRow(m, prefix) {
+  const icon = { due: '🔴', soon: '🟠', ok: '🔧', unset: '⚪' }[m.status] || '🔧';
+  const txt = m.status === 'unset' ? `${fmt(m.every)}km마다 · 마지막 정비 km 미입력`
+    : m.remain == null ? `다음 ${fmt(m.nextKm)}km`
+    : m.remain <= 0 ? `${fmt(-m.remain)}km 지남 (${fmt(m.nextKm)}km에 받았어야 함)` : `${fmt(m.remain)}km 남음 (${fmt(m.nextKm)}km)`;
+  return `<div class="mt ${m.status}"><span>${icon} ${esc(prefix)}${esc(m.name)}</span><small>${txt}</small></div>`;
+}
+
+// 12/09: 정비 다음 km 계산 (서버와 같은 방식) — 마지막 정비 km가 없으면 0km부터 주기대로 했다고 보고 추정
+function mNext(m, cur) {
+  if (!m.every) return null;
+  if (m.baseKm != null) return { nextKm: m.baseKm + m.every, est: false };
+  if (!cur) return null;
+  const first = m.firstKm || m.every;
+  if (cur < first) return { nextKm: first, est: true };
+  return { nextKm: first + (Math.floor((cur - first) / m.every) + 1) * m.every, est: true };
+}
+function mCalc(m, cur) {
+  const nx = mNext(m, cur);
+  if (!nx) return { ...m, nextKm: null, remain: null, status: 'unset', estimated: m.baseKm == null };
+  const remain = cur ? nx.nextKm - cur : null;
+  const status = remain == null ? 'ok' : remain <= 0 ? 'due' : remain <= Math.max(500, Math.round(m.every * 0.1)) ? 'soon' : 'ok';
+  return { ...m, nextKm: nx.nextKm, remain, status, estimated: nx.est };
+}
+
+// 12/09: 차량별 정비 관리 — 계기판 km 기준으로 항목마다 남은 km, 정비 완료, 항목 편집, 기본 항목 넣기
+function maintPanel(car, panel) {
+  const items = (car.maint || []).map(m => ({ ...m }));
+  let cur = car.lastKm || 0, editing = false;
+  const draw = () => {
+    const list = items.filter(m => m.name).map(m => mCalc(m, cur)).sort((a, b) => (a.remain ?? 1e12) - (b.remain ?? 1e12));
+    const bar = m => {
+      if (m.remain == null || !m.every) return '';
+      const used = Math.max(0, Math.min(1, 1 - m.remain / m.every));
+      const col = m.status === 'due' ? '#DC2626' : m.status === 'soon' ? '#F59E0B' : '#3B82F6';
+      return `<div style="height:6px;background:#E5E7EB;border-radius:4px;margin-top:5px;overflow:hidden"><div style="width:${Math.round(used * 100)}%;height:100%;background:${col}"></div></div>`;
+    };
+    const left = m => m.remain == null ? '계기판 km를 넣으면 계산돼요'
+      : m.remain <= 0 ? `<b style="color:#B91C1C">${fmt(-m.remain)}km 지남</b>` : `<b>${fmt(m.remain)}km 남음</b>`;
+    panel.innerHTML = `<div style="display:flex;flex-direction:column;gap:8px;border-top:1px solid #D5DAE3;padding-top:10px">
+      <label><b>지금 계기판 km</b><input type="text" class="cur" inputmode="numeric" value="${cur || ''}" placeholder="계기판 총 주행거리"></label>
+      <div class="sub">${car.lastKm ? `마지막 점검 기록 ${fmt(car.lastKm)}km${car.lastKmAt ? ' (' + esc(car.lastKmAt) + ')' : ''} — 숫자를 바꾸면 바로 다시 계산돼요.` : '점검 기록에 km가 아직 없어요. 계기판 km를 넣어 보세요.'}</div>
+      ${list.map((m, i) => `<div class="mt ${m.status === 'unset' ? 'ok' : m.status}" style="align-items:flex-start">
+        <span style="flex:1">${esc(m.name)} ${m.kind ? `<small style="font-weight:500">· ${esc(m.kind)}</small>` : ''}<br>
+          <small>${fmt(m.every)}km마다${m.firstKm ? ` (최초 ${fmt(m.firstKm)})` : ''} · ${m.nextKm ? '다음 ' + fmt(m.nextKm) + 'km' : ''}${m.estimated ? ' <span style="color:#9333EA">추정</span>' : m.baseKm != null ? ` · 마지막 ${fmt(m.baseKm)}km${m.baseDate ? ' ' + esc(m.baseDate) : ''}` : ''}</small>${bar(m)}</span>
+        <span style="text-align:right;display:flex;flex-direction:column;gap:4px;align-items:flex-end"><small>${left(m)}</small><button class="done" data-name="${esc(m.name)}">완료</button></span></div>`).join('') || '<div class="sub">정비 항목이 없어요. [기본 항목 넣기]를 눌러 주세요.</div>'}
+      <div class="sub"><span style="color:#9333EA">추정</span> = 마지막 정비 km를 아직 안 넣어서 '0km부터 주기대로 했다'고 보고 계산한 값이에요. 정비 받은 km를 알면 [완료]로 넣어 주세요.</div>
+      <div class="two"><button class="preset">기본 항목 넣기</button><button class="tog">${editing ? '편집 닫기' : '항목 편집'}</button></div>
+      ${editing ? `<div class="mg sub"><span>항목</span><span>주기 (km)</span><span>마지막 정비 km</span><span></span></div>
+      ${items.map((m, i) => `<div class="mg" data-i="${i}"><input class="n" value="${esc(m.name)}" placeholder="예: 엔진오일 교체">
+        <input class="e" inputmode="numeric" value="${m.every || ''}" placeholder="10000"><input class="b" inputmode="numeric" value="${m.baseKm ?? ''}" placeholder="모르면 비움">
+        <button class="x" title="삭제">✕</button></div>`).join('')}
+      <button class="add">+ 항목 추가</button>
+      <button class="primary save">항목 저장</button>` : ''}</div>`;
+    const sync = () => panel.querySelectorAll('.mg[data-i]').forEach(r => {
+      const m = items[Number(r.dataset.i)]; m.name = r.querySelector('.n').value.trim(); m.every = kmVal(r.querySelector('.e').value);
+      const b = r.querySelector('.b').value.trim(); m.baseKm = b === '' ? null : kmVal(b);
+    });
+    const curIn = panel.querySelector('.cur');
+    curIn.onchange = () => { cur = kmVal(curIn.value); draw(); };
+    curIn.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); curIn.blur(); } }; // blur → change → 다시 계산
+    panel.querySelector('.tog').onclick = () => { if (editing) sync(); editing = !editing; draw(); };
+    panel.querySelector('.preset').onclick = async e => {
+      e.target.disabled = true;
+      try { const r = await api({ action: 'maintPreset', carId: car.id }); alert(r.added ? `기본 항목 ${r.added}개를 넣었어요.` : '기본 항목이 이미 다 있어요.'); load(); }
+      catch (err) { e.target.disabled = false; alert(err.message); }
+    };
+    if (editing) {
+      panel.querySelectorAll('.mg .x').forEach(b => b.onclick = () => { sync(); items.splice(Number(b.closest('.mg').dataset.i), 1); draw(); });
+      panel.querySelector('.add').onclick = () => { sync(); items.push({ name: '', every: 10000, baseKm: null, firstKm: 0, kind: '' }); draw(); };
+      panel.querySelector('.save').onclick = async e => {
+        sync();
+        const list = items.filter(m => m.name);
+        if (list.some(m => !m.every)) return alert('주기(km)를 모두 넣어 주세요.');
+        e.target.disabled = true;
+        try {
+          await api({ action: 'maintSave', carId: car.id, items: list.map(m => ({ name: m.name, every: m.every, baseKm: m.baseKm == null ? '' : m.baseKm, baseDate: m.baseDate || '', memo: m.memo || '', firstKm: m.firstKm || '', kind: m.kind || '' })) });
+          load();
+        } catch (err) { e.target.disabled = false; alert(err.message); }
+      };
+    }
+    panel.querySelectorAll('.done').forEach(b => b.onclick = async () => {
+      const name = b.dataset.name;
+      const v = prompt(`${car.name} · ${name}\n정비 받았을 때 주행거리(km)`, cur || car.lastKm || '');
+      if (v == null) return;
+      const km = kmVal(v);
+      if (!km) return alert('km를 숫자로 넣어 주세요.');
+      b.disabled = true;
+      try { await api({ action: 'maintDone', carId: car.id, item: name, km }); load(); }
+      catch (err) { b.disabled = false; alert(err.message); }
+    });
+  };
+  draw();
 }
 
 function recordView(r) {
