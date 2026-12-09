@@ -43,6 +43,7 @@ main{max-width:760px}
 .qrpage .t3{font-size:5.5mm;font-weight:700;margin-top:1mm}
 .qrpage .q{width:78mm;height:78mm}.qrpage .q img,.qrpage .q canvas{width:78mm!important;height:78mm!important;image-rendering:pixelated}
 .qrpage .t4{font-size:4.2mm;font-weight:700;line-height:1.5}
+.lnk{display:flex;align-items:center;justify-content:center;padding:12px;border-radius:10px;border:1px solid #16A34A;background:#F0FDF4;color:#166534;font-weight:700;text-decoration:none;font-size:15px}
 @page{size:100mm 150mm;margin:0}
 @media print{header,main>*:not(#qrSheet){display:none!important}body{background:#fff;margin:0}main{padding:0;max-width:none;gap:0}#qrSheet{border:0;padding:0;background:none;display:block!important;gap:0}#qrSheet>button,#qrSheet>.sub{display:none!important}.qrpage{border:0;border-radius:0;margin:0;height:149mm;break-after:page;page-break-after:always}.qrpage:last-child{break-after:auto;page-break-after:auto}}
 </style>
@@ -94,7 +95,13 @@ function render() {
     : (m.mode === '일일' ? `일일점검 ${m.required - m.done}회 빠짐 (${m.done}/${m.required})` : '주간점검 안 함');
   const full = c => c.dailyRequired != null ? (c.daily >= c.dailyRequired && c.weekly >= c.weeklyRequired) : c.done >= c.required;
   const now = c => c.dailyRequired != null ? `일간 ${c.daily}/${c.dailyRequired} · 주간 ${c.weekly}/${c.weeklyRequired}` : `${c.done}/${c.required}`;
+  // 12/09: 기록 시트 / 사진 폴더 바로가기
+  const links = (data.sheetUrl || data.folderUrl) ? `<div class="two">
+    ${data.sheetUrl ? `<a class="lnk" href="${esc(data.sheetUrl)}" target="_blank" rel="noopener">🔗 기록 시트 열기</a>` : ''}
+    ${data.folderUrl ? `<a class="lnk" href="${esc(data.folderUrl)}" target="_blank" rel="noopener">📁 사진 폴더 열기</a>` : ''}</div>`
+    : '<div class="sub">기록 시트 주소를 받지 못했어요 — 차량점검 서버를 새 버전으로 배포해 주세요.</div>';
   $('main').innerHTML = `
+  ${links}
   <section><h2>지난주 누락</h2>
     ${lastMissed.length ? lastMissed.map(({ c, m }) => `<div class="row"><b>${esc(c.name)} ${esc(c.driver)}</b><span class="badge bad">${text(m)}</span></div>`).join('') : '<div class="sub">지난주 누락이 없습니다.</div>'}
   </section>
