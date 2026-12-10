@@ -4234,6 +4234,27 @@ function findInSalesCache(raw){
   return { ok:true, company: companyName, hasPrice, key: key.displayKey, rows: matched, arrivalGuaranteed, round, dest };
 }
 
+/* 12/10: 판매현황에서 이 전표 줄 중 하나라도 비고(K열)에 '샘플결제'가 있으면 true (띄어쓰기 무시)
+   저장본(5분마다 받음)에 이 전표가 없으면 한 번 새로 받아서 다시 확인 */
+const SAMPLE_PAID_RE = /샘플결제/;
+function samplePaidIn(canon){
+  let found = false, flag = false;
+  (salesCache || []).forEach(r => {
+    if(canonicalDocKeyJS(r.key) !== canon) return;
+    found = true;
+    if(SAMPLE_PAID_RE.test(String(r.note || '').replace(/\s+/g, ''))) flag = true;
+  });
+  return { found, flag };
+}
+async function isSamplePaidDoc(canon){
+  try{
+    if(!salesCache) await refreshSalesCache();
+    let r = samplePaidIn(canon);
+    if(!r.found){ await refreshSalesCache(); r = samplePaidIn(canon); }
+    return r.flag;
+  }catch(e){ return false; }
+}
+
 async function processDocumentLookup(raw){
   if(!gasWebhookUrl){
     alert('구글시트 연동이 설정되어 있지 않습니다. 먼저 상단 "구글시트 연동" 칸에 웹앱 주소를 연결해주세요.');
@@ -4242,6 +4263,14 @@ async function processDocumentLookup(raw){
   }
   // 이미 검수완료된 전표면 불러오지 않는다 (지금 하던 작업도 그대로 유지됨)
   const scannedDocKey = docKeyFromScan(raw);
+  // 12/10: 비고에 샘플결제가 있는 전표는 아예 안 읽음 (피킹 시작·검수 모두 안 됨, 지금 하던 작업은 그대로)
+  if(scannedDocKey && !sortReplaying && await isSamplePaidDoc(scannedDocKey)){
+    showBanner('err', '샘플결제 전표', raw, '비고에 샘플결제가 있는 전표라 피킹·검수하지 않아요', '🚫');
+    try{ addScreenOnlyLog(raw, '샘플결제 전표라 불러오지 않음', '🚫'); }catch(e){}
+    try{ playErrSound(); speakKorean('샘플결제 전표예요'); }catch(e){}
+    focusInput();
+    return;
+  }
   if(scannedDocKey && !sortReplaying && !window.__sortMode && sortLockMap[scannedDocKey]){
     await refreshSortLocks(); // 그 사이 끝난 묶음일 수 있으니 한 번 더 확인
   }
