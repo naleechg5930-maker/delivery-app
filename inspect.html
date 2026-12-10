@@ -414,7 +414,9 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     body > #printLabelArea{ display:block !important; }
     @page{ size:120mm 100mm; margin:0; }
     .label-content{
-      width:120mm; height:100mm; box-sizing:border-box;
+      /* 12/10: --kiosk-printing 일 때 크롬이 기본 여백(약 10mm)을 넣어서 인쇄 가능 높이가 100mm보다 작아짐
+         → 고정 100mm면 맨 아래 '-루나앤솔-'이 다음 장으로 밀려 안 찍힘. 인쇄 영역(100vw×100vh)에 맞춰 줄어들게 (여백 0이면 그대로 120×100) */
+      width:min(120mm, 100vw); height:min(100mm, 100vh); box-sizing:border-box; overflow:hidden; container-type:inline-size;
       display:flex; flex-direction:column; align-items:center; justify-content:flex-start;
       padding:5mm 6mm; margin:0; text-align:center; position:relative;
       font-family:'Malgun Gothic','Apple SD Gothic Neo',sans-serif; color:#000;
@@ -5237,7 +5239,7 @@ function buildLabelPageHTML(companyName, zoneValue, bagLabelText, isLast, delive
   const docKeyHtml = docKeyText ? `<div class="label-dockey">${escapeHtml(docKeyText)}</div>` : '';
   return `
     <div class="label-content" style="margin-left:${x}mm; margin-top:${y}mm;">
-      <div class="label-vendor" style="font-size:${fontSize};">${escapeHtml(name)}</div>
+      <div class="label-vendor" style="font-size:${fontSize}; font-size:min(${fontSize}, ${(parseFloat(fontSize) / 1.2).toFixed(2)}cqw);">${escapeHtml(name)}</div>
       ${docKeyHtml}
       <div class="label-bottom-row">
         <span class="label-zone">${zoneValue ? escapeHtml(zoneValue) : ''}</span>
