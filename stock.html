@@ -246,6 +246,27 @@
   <div class="panel" id="adjPanel" style="border:3px solid #F59E0B">
     <h2>📝 실사 조정 내역 <span id="adjPanelCnt"></span></h2>
     <div class="hint">조회 화면에서 현재고를 눌러 고친 내역이에요. <b>1번 마감재고 올리기 전에 ERP(이카운트)에도 똑같이 고치고 [ERP 반영했어요]를 눌러주세요.</b> 안 고치면 다음 날 원래 수량으로 돌아가요.</div>
+    <!-- 12/10: 실사 조정 → 이카운트 창고이동 자료올리기 엑셀 (모자람 100→102 / 남음 102→100) -->
+    <div id="ecBox" style="margin-top:8px;border:2px solid #2563EB;border-radius:10px;padding:10px;background:#EFF6FF">
+      <!-- 12/10: 메인 PC 엑셀 로봇 -->
+      <div id="robotBox" style="border:2px solid #7C3AED;border-radius:10px;padding:9px;background:#F5F3FF;margin-bottom:10px">
+        <div style="font-weight:900;color:#5B21B6">🤖 이카운트 자동 반영 (메인 PC 로봇)</div>
+        <div id="robotState" class="hint" style="margin:3px 0 0">로봇 상태 확인 중…</div>
+        <button type="button" class="btn" id="robotSend" style="width:100%;margin-top:7px;background:#7C3AED;color:#fff" disabled>🤖 지금 이카운트로 보내기</button>
+      </div>
+      <div style="font-weight:900;color:#1E3A8A">📥 직접 올리기 (로봇이 꺼져 있을 때)</div>
+      <div class="hint" style="margin:4px 0 8px">ERP 미반영 실사 조정을 이카운트 엑셀 <b>재고 → 기타이동 → 창고이동입력</b> 양식으로 만들어요. 모자라면 <b>100→102</b>, 남으면 <b>102→100</b>.</div>
+      <div style="display:flex;gap:8px">
+        <label style="flex:1;font-size:13px;font-weight:700">담당자 코드<input type="text" id="ecMgr" placeholder="예: A00020" autocomplete="off" style="width:100%;margin-top:3px"></label>
+        <label style="width:110px;font-size:13px;font-weight:700">처리방식(F열)<input type="text" id="ecProc" value="7" autocomplete="off" style="width:100%;margin-top:3px"></label>
+      </div>
+      <button type="button" class="btn primary" id="ecDl" style="width:100%;margin-top:8px" disabled>엑셀 받기</button>
+      <button type="button" class="btn ghost" id="ecCopy" style="width:100%;margin-top:6px" disabled>📋 줄만 복사 (양식 A2 칸에 붙여넣기)</button>
+      <div id="ecAfter" class="hidden" style="margin-top:8px">
+        <div class="hint" id="ecAfterMsg"></div>
+        <button type="button" class="btn" id="ecDone" style="width:100%;margin-top:6px;background:#16A34A;color:#fff">✅ 이카운트에 올렸어요 → ERP 반영 표시</button>
+      </div>
+    </div>
     <div id="adjList" class="hint" style="margin-top:6px">불러오는 중...</div>
   </div>
   <div class="panel">
@@ -1267,6 +1288,8 @@ async function setAdjErp(id, on){
   loadAdjusts();
 }
 function renderAdjusts(){
+  try{ ecUpdate(); }catch(e){}
+  try{ robotRender(); }catch(e){}
   const list = adjList || [];
   const todo = list.filter(r => !r.undone && !r.erp).length;
   let ztodo = 0; try{ ztodo = zoneTodo().length; }catch(e){}
@@ -1283,13 +1306,127 @@ function renderAdjusts(){
       : `<div style="display:flex;gap:8px;margin-top:7px"><button type="button" class="btn ghost" data-erp="${esc(r.id)}" style="flex:1;padding:8px;font-size:14px">☐ ERP 반영했어요</button><button type="button" class="btn danger" data-undo="${esc(r.id)}" style="padding:8px 12px">되돌리기</button></div>`;
     return `<div class="adjrow${r.undone || r.erp ? ' off' : ''}">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><b style="font-size:15px;color:var(--text)">${esc(r.code)}</b><span style="font-weight:900;font-size:16px;color:${col};white-space:nowrap${r.undone ? ';text-decoration:line-through' : ''}">${fmt(r.before)} → ${fmt(r.actual)} (${d > 0 ? '+' : ''}${fmt(d)})</span></div>
-      <div style="font-size:12.5px;color:#64748B">${esc(r.name)}${r.spec ? ' / ' + esc(r.spec) : ''} · ${esc(r.at)} · ${esc(r.who)}</div>${act}</div>`;
+      <div style="font-size:12.5px;color:#64748B">${esc(r.name)}${r.spec ? ' / ' + esc(r.spec) : ''} · ${esc(r.at)} · ${esc(r.who)}</div>${r.robotFail ? `<div style="margin-top:5px;background:#FEF2F2;border:1px solid #FCA5A5;border-radius:8px;padding:6px 8px;color:#B91C1C;font-size:12.5px;font-weight:700">🤖 로봇 실패 (${esc(r.robotFail.at)}): ${esc(r.robotFail.msg)}<br><span style="font-weight:500;color:#7F1D1D">이유를 고친 뒤 [🤖 지금 보내기]를 다시 누르거나, 직접 올려주세요</span></div>` : ''}${act}</div>`;
   }).join('') + `<div style="font-size:12px;color:#94A3B8;margin-top:6px">최근 7일치 · 반영 완료·되돌린 건 흐리게</div>`;
   $('adjList').querySelectorAll('button[data-erp]').forEach(b => b.addEventListener('click', () => { b.disabled = true; setAdjErp(b.dataset.erp, true); }));
   $('adjList').querySelectorAll('a[data-erpoff]').forEach(a => a.addEventListener('click', e => { e.preventDefault(); if(confirm('ERP 반영 표시를 취소할까요?')) setAdjErp(a.dataset.erpoff, false); }));
   $('adjList').querySelectorAll('button[data-undo]').forEach(b => b.addEventListener('click', () => undoAdjust(b.dataset.undo, false)));
   zoneBind();
 }
+
+
+/* ---------- 12/10: 메인 PC 엑셀 로봇 상태 · [지금 보내기] ---------- */
+let robotStatus = null;
+function robotRender(){
+  const st = robotStatus, n = ecTodo().length;
+  const el = $('robotState'), b = $('robotSend');
+  if(!st){ el.innerHTML = '로봇 소식 없음 — 메인 PC 로봇이 아직 설치 안 됐거나, 서버를 새 버전으로 배포해야 해요'; b.disabled = true; b.textContent = '🤖 지금 이카운트로 보내기'; return; }
+  const on = st.alive;
+  let h = on ? `<span style="color:#15803D;font-weight:800">● 켜짐</span> (${esc((st.beat && st.beat.pc) || '')} · ${esc((st.beat && st.beat.at) || '')})`
+             : `<span style="color:#B91C1C;font-weight:800">● 꺼짐</span>${st.beat ? ' · 마지막 ' + esc(st.beat.at) : ''} — 아래 직접 올리기로 해주세요`;
+  if(st.beat && st.beat.state) h += `<br>${esc(st.beat.state)}`;
+  if(st.req) h += `<br><span style="color:#B45309;font-weight:800">⏳ 보내기 요청 대기 중 (${esc(st.req.at)} · ${esc(st.req.who)})</span>`;
+  if(st.last) h += `<br>마지막 처리 ${esc(st.last.at)} · 성공 ${st.last.ok} · 실패 ${st.last.bad}${st.last.note ? ' · ' + esc(st.last.note) : ''}`;
+  el.innerHTML = h;
+  b.disabled = !n || !!st.req;
+  b.textContent = st.req ? '⏳ 로봇이 보내는 중…' : n ? `🤖 지금 이카운트로 보내기 (${n}건)` : '보낼 실사 조정이 없어요';
+}
+$('robotSend').addEventListener('click', async () => {
+  let who = adjWho();
+  if(!who){ who = (prompt('보내는 사람 이름') || '').trim(); if(!who) return; try{ localStorage.setItem('stockWho', who); }catch(e){} }
+  if(robotStatus && !robotStatus.alive && !confirm('로봇이 꺼져 있어요. 그래도 요청을 남길까요? (로봇이 켜지면 보내요)')) return;
+  $('robotSend').disabled = true;
+  const res = await postJsonRetry({ type: 'ecountSendNow', who }).catch(e => ({ ok:false, error:e.message }));
+  if(!res.ok){ alert('요청 실패: ' + res.error); $('robotSend').disabled = false; return; }
+  robotStatus = res.status || robotStatus; robotRender();
+  setStatus('findStatus', 'ok', '🤖 로봇에 보내기 요청했어요 — 보통 1~2분 안에 ERP 반영 표시가 돼요');
+  setTimeout(loadAdjusts, 60000); setTimeout(loadAdjusts, 120000);
+});
+
+/* ---------- 12/10: 실사 조정 → 이카운트 창고이동 자료올리기 엑셀 ----------
+   양식: 이카운트 '창고이동입력' 자료올리기 (A 일자 · B 순번 · C 담당자 · D 보내는창고 · E 받는창고 · F 처리방식 · … · J 품목코드 · N 수량 · R 비고(적요2))
+   - 실제가 모자람(diff<0) → 본사창고 100 → 오입고창고 102 / 남음(diff>0) → 102 → 100
+   - 날짜·방향이 같은 줄은 같은 순번 = 전표 한 장
+   - 담당자 코드·처리방식은 핸드폰마다 기억 */
+const EC_HEAD = ['일자','순번','담당자','보내는창고','받는창고','처리방식','불량처리상태','비고','일자','품목코드','시리얼/로트','품목명','규격','수량','적요(※불량유형)','재단번호','거래처비고','비고','생산전표생성','결과'];
+const EC_MAIN = '100', EC_ADJ = '102';
+let ecLastIds = [];
+try{ $('ecMgr').value = localStorage.getItem('ecMgr') || ''; $('ecProc').value = localStorage.getItem('ecProc') || '7'; }catch(e){}
+$('ecMgr').addEventListener('change', () => { try{ localStorage.setItem('ecMgr', $('ecMgr').value.trim()); }catch(e){} });
+$('ecProc').addEventListener('change', () => { try{ localStorage.setItem('ecProc', $('ecProc').value.trim()); }catch(e){} });
+function ecTodo(){ return (adjList || []).filter(r => !r.undone && !r.erp && r.diff); }
+function ecUpdate(){
+  const n = ecTodo().length;
+  $('ecDl').disabled = !n; $('ecCopy').disabled = !n;
+  $('ecDl').textContent = n ? `엑셀 받기 (ERP 미반영 ${n}건)` : 'ERP 미반영 실사 조정이 없어요';
+}
+function ecBuild(){
+  const mgr = $('ecMgr').value.trim(), proc = $('ecProc').value.trim();
+  if(!mgr){ alert('담당자 코드를 넣어주세요 (예: A00020).'); $('ecMgr').focus(); return null; }
+  try{ localStorage.setItem('ecMgr', mgr); localStorage.setItem('ecProc', proc); }catch(e){}
+  const list = ecTodo().slice().sort((a, b) => a.date.localeCompare(b.date) || (a.diff < 0 ? 0 : 1) - (b.diff < 0 ? 0 : 1) || a.code.localeCompare(b.code));
+  if(!list.length) return null;
+  const seq = {}; let n = 0;
+  const rows = list.map(r => {
+    const out = r.diff < 0, g = r.date + (out ? '-' : '+');
+    if(!seq[g]) seq[g] = String(++n);
+    const row = new Array(EC_HEAD.length).fill('');
+    row[0] = r.date.replace(/-/g, '/');           // 일자 2026/12/10 (보내주신 양식과 같게)
+    row[1] = seq[g];                               // 순번
+    row[2] = mgr;                                  // 담당자
+    row[3] = out ? EC_MAIN : EC_ADJ;               // 보내는창고
+    row[4] = out ? EC_ADJ : EC_MAIN;               // 받는창고
+    row[5] = proc;                                 // 처리방식
+    row[9] = r.code;                               // 품목코드
+    row[13] = Math.abs(r.diff);                    // 수량
+    row[17] = `실사조정 ${r.before}→${r.actual} ${r.who || ''}`.trim().slice(0, 100); // 비고(적요2)
+    return row;
+  });
+  return { list, rows, n };
+}
+function ecAfter(list, n, how){
+  ecLastIds = list.map(r => r.id);
+  const minus = list.filter(r => r.diff < 0), plus = list.filter(r => r.diff > 0);
+  $('ecAfterMsg').innerHTML = `${how} · <b>${list.length}건</b> (모자람 ${minus.length}건 100→102 · 남음 ${plus.length}건 102→100 · 전표 ${n}장)<br>엑셀 위쪽 <b>이카운트</b> 탭 → 재고 → 기타이동 → <b>창고이동입력</b>에서 <b>자료전송</b>까지 한 다음, 아래 버튼을 눌러주세요.`;
+  $('ecAfter').classList.remove('hidden');
+}
+// 12/10: 이카운트 엑셀(추가기능)에서 받은 양식에 바로 붙여넣을 수 있게 — 제목 줄 없이 데이터 줄만, 칸은 탭으로
+$('ecCopy').addEventListener('click', async () => {
+  const b = ecBuild(); if(!b || !b.list.length) return;
+  const tsv = b.rows.map(r => r.map(v => String(v == null ? '' : v).replace(/[\t\n\r]+/g, ' ')).join('\t')).join('\r\n');
+  try{ await navigator.clipboard.writeText(tsv); }
+  catch(e){ const ta = document.createElement('textarea'); ta.value = tsv; document.body.appendChild(ta); ta.select(); try{ document.execCommand('copy'); }catch(x){} ta.remove(); }
+  ecAfter(b.list, b.n, `${b.rows.length}줄을 복사했어요 — 양식의 <b>A2 칸</b>을 누르고 붙여넣기(Ctrl+V)`);
+});
+$('ecDl').addEventListener('click', () => {
+  const b = ecBuild(); if(!b || !b.list.length) return;
+  const { list, rows, n } = b;
+  const ws = XLSX.utils.aoa_to_sheet([EC_HEAD].concat(rows));
+  ws['!cols'] = EC_HEAD.map((h, i) => ({ wch: i === 9 ? 14 : i === 17 ? 28 : 10 }));
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, '2_창고이동 입력');
+  const t = new Date(), pad = x => String(x).padStart(2, '0');
+  XLSX.writeFile(wb, `창고이동입력_실사조정_${t.getFullYear()}${pad(t.getMonth() + 1)}${pad(t.getDate())}_${pad(t.getHours())}${pad(t.getMinutes())}.xlsx`);
+  ecAfter(list, n, '엑셀을 받았어요 — 엑셀로 열기');
+});
+$('ecDone').addEventListener('click', async () => {
+  if(!ecLastIds.length) return;
+  let who = adjWho();
+  if(!who){ who = (prompt('ERP 반영한 사람 이름') || '').trim(); if(!who) return; try{ localStorage.setItem('stockWho', who); }catch(e){} }
+  if(!confirm(`이카운트에 올린 ${ecLastIds.length}건을 'ERP 반영 완료'로 표시할까요?`)) return;
+  const b = $('ecDone'); b.disabled = true;
+  let ok = 0, fail = 0;
+  for(const id of ecLastIds){
+    b.textContent = `표시하는 중… ${ok + fail + 1}/${ecLastIds.length}`;
+    const res = await postJsonRetry({ type: 'stockAdjustErp', id, on: true, who }).catch(e => ({ ok:false }));
+    if(res && res.ok) ok++; else fail++;
+  }
+  b.disabled = false; b.textContent = '✅ 이카운트에 올렸어요 → ERP 반영 표시';
+  if(fail) alert(`${ok}건 표시 · ${fail}건 실패 — 실패한 건은 목록에서 [ERP 반영했어요]를 눌러주세요.`);
+  ecLastIds = []; $('ecAfter').classList.add('hidden');
+  loadAdjusts();
+});
+
 function zoneBind(){
   $('adjList').querySelectorAll('button[data-zok]').forEach(b => b.addEventListener('click', () => { b.disabled = true; zoneOk(b.dataset.zok); }));
   $('adjList').querySelectorAll('button[data-zfix]').forEach(b => b.addEventListener('click', () => openZone(b.dataset.zfix)));
@@ -1299,6 +1436,7 @@ async function loadAdjusts(){
     const d = await getJson('action=getStockAdjusts');
     if(!d.ok) throw new Error(d.error);
     adjList = d.list || [];
+    robotStatus = d.robot || robotStatus;
     renderAdjusts();
     if(lastCode && stock && stock.items && !$('viewFind').classList.contains('hidden') && $('adjWrap').classList.contains('hidden')) showItem(lastCode, true);
   }catch(e){ if(!adjList) $('adjList').textContent = '불러오기 실패: ' + e.message + ' (서버를 새 버전으로 배포했는지 확인)'; }
