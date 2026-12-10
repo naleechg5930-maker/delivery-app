@@ -3774,11 +3774,25 @@ function partialTodayYmd(){ const d = new Date(); return d.getFullYear() + Strin
 function partialKeyYmd(key){ const m = String(canonicalDocKeyJS(key) || '').match(/(\d{4})\/(\d{2})\/(\d{2})/); return m ? m[1] + m[2] + m[3] : ''; }
 function partialCompanyKey(company){ return normalizeCompanyKey(String(company || '').replace(/\s*\(도착보장\)\s*$/, '')); }
 // 오늘 판매현황에서 이 품번(계열) 업체별 주문 합계. 지금 전표가 오늘 날짜 판매현황에 없으면 그 전표 수량도 더함.
+/* 12/10: 부분분배 계산에서 빼는 전표 — 비고에 샘플결제·미출고전표가 한 줄이라도 있으면 그 전표 전체
+   (실제로 입고분에서 나가지 않는 전표라 남은 수량을 차지하지 않게) */
+const PARTIAL_SKIP_NOTE = /샘플결제|미출고전표/;
+function partialSkipDocs(){
+  const t = partialTodayYmd(), out = {};
+  (salesCache || []).forEach(r => {
+    if(partialKeyYmd(r.key) !== t) return;
+    if(PARTIAL_SKIP_NOTE.test(String(r.note || '').replace(/\s+/g, ''))) out[canonicalDocKeyJS(r.key)] = true;
+  });
+  return out;
+}
 function partialDemand(gcode, curCanon, curCompany, curItems){
   const by = {}, names = {}, t = partialTodayYmd();
   let curIn = false;
+  const skip = partialSkipDocs();
+  if(curCanon && skip[curCanon]) curIn = true; // 지금 전표가 샘플결제면 지금 전표 수량도 안 셈
   (salesCache || []).forEach(r => {
     if(partialKeyYmd(r.key) !== t) return;
+    if(skip[canonicalDocKeyJS(r.key)]) return;
     const qty = parseFloat(String(r.qty).replace(/,/g, '')) || 0;
     if(!r.code || qty <= 0 || !partialCodeIn(gcode, r.code)) return;
     const k = partialCompanyKey(r.company);
@@ -3798,6 +3812,7 @@ function partialDemand(gcode, curCanon, curCompany, curItems){
 function partialProblems(company, items, canon){
   const out = [], seen = {};
   if(!partialAlloc.prefix.length && !Object.keys(partialAlloc.exact).length) return out;
+  if(canon && partialSkipDocs()[canon]) return out; // 12/10: 샘플결제·미출고전표 전표는 부분분배로 안 막음
   const ck = partialCompanyKey(company);
   const stale = partialAlloc.date && partialAlloc.date.replace(/-/g, '') !== partialTodayYmd();
   (items || []).forEach(it => {
