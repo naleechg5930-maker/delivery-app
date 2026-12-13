@@ -1220,9 +1220,22 @@ async function refreshServerWorkerAssignments(){
 refreshServerWorkerAssignments();
 setInterval(refreshServerWorkerAssignments, 180000);
 
+// ===== 12/13: 검수 ↔ 분배 화면 넘어갈 때 받아둔 데이터 넘겨주기 =====
+// 화면 전환은 페이지를 새로 여는 방식이라 전부 다시 받느라 느렸음 → 받을 때마다 이 탭(sessionStorage)에 저장해 두고,
+// 새 화면은 몇 분 안 된 것이면 그걸로 바로 띄움. 최신 내용은 뒤에서 늘 하던 대로 새로 받아서 바꿈.
+function hxPut(k, v){ try{ sessionStorage.setItem('hx_' + k, JSON.stringify({ at: Date.now(), v })); }catch(e){} }
+const hxRecent = {}; // 이 화면에서 방금 받기 시작한 것 → 시작 직후 예약된 같은 요청은 건너뜀 (분배 화면은 처음에 한꺼번에 받으므로)
+function hxMark(k){ hxRecent[k] = Date.now(); }
+function hxJust(k, ms){ return !!hxRecent[k] && Date.now() - hxRecent[k] < (ms || 20000); }
+function hxGet(k, maxAgeMs){
+  try{ const o = JSON.parse(sessionStorage.getItem('hx_' + k) || 'null'); if(o && o.at && Date.now() - o.at < maxAgeMs) return o; }catch(e){}
+  return null;
+}
+
 // ===== 이미 처리된 전표 차단 =====
 // 오늘(+어제) 검수기록에 이미 올라간 전표번호 목록. 3분마다 뒤에서 받아두고, 스캔할 땐 이 목록만 본다.
 let processedDocMap = {};
+(function(){ const h = hxGet('processed', 5 * 60 * 1000); if(h && h.v && typeof h.v === 'object') processedDocMap = h.v; })(); // 12/13
 function canonicalDocKeyJS(raw){
   const m = String(raw || '').match(/(\d{4})\D+(\d{1,2})\D+(\d{1,2})\D+(\d+)/);
   if(!m) return '';
@@ -1235,6 +1248,7 @@ function docKeyFromScan(raw){
 }
 async function refreshProcessedDocs(){
   if(!gasWebhookUrl) return processedDocMap;
+  hxMark('processed');
   try{
     const resp = await fetch(gasWebhookUrl + '?action=getProcessedDocKeys');
     const data = await resp.json();
@@ -1242,11 +1256,12 @@ async function refreshProcessedDocs(){
       // 이 기기에서 방금 완료해서 아직 서버에 반영 안 된 것도 지워지지 않게 합친다
       Object.keys(processedDocMap).forEach(k => { if((processedDocMap[k].local || processedDocMap[k].srv) && !data.map[k]) data.map[k] = processedDocMap[k]; });
       processedDocMap = data.map;
+      hxPut('processed', processedDocMap); // 12/13
     }
   }catch(err){ console.warn('처리완료 전표 목록 동기화 실패(무시):', err); }
   return processedDocMap;
 }
-setTimeout(refreshProcessedDocs, 4000);
+setTimeout(() => { if(!hxJust('processed')) refreshProcessedDocs(); }, 4000); // 12/13: 분배 화면이 방금 받았으면 건너뜀
 setInterval(refreshProcessedDocs, 180000); // 3분마다 (11/24: 늦게 반영된 건 서버가 피킹 단계에서 한 번 더 막음)
 function markDocProcessedLocally(docKey, worker){
   const k = canonicalDocKeyJS(docKey);
@@ -1262,20 +1277,24 @@ let pickingScanBusy = '';     // 같은 전표가 스캐너에서 연달아 두 
 const PICK_PENDING_MS = 60 * 1000;
 async function refreshPickingStates(){
   if(!gasWebhookUrl) return;
+  hxMark('picking');
   try{
     const resp = await fetch(gasWebhookUrl + '?action=getPickingStates');
     const data = await resp.json();
-    if(data.ok && data.map) pickingStateCache = data.map;
+    if(data.ok && data.map){ pickingStateCache = data.map; hxPut('picking', data.map); } // 12/13
   }catch(err){ console.warn('피킹 단계 목록 동기화 실패(무시):', err); }
 }
-setTimeout(refreshPickingStates, 5000);
+(function(){ const h = hxGet('picking', 3 * 60 * 1000); if(h && h.v) pickingStateCache = h.v; })(); // 12/13
+setTimeout(() => { if(!hxJust('picking')) refreshPickingStates(); }, 5000);
 setInterval(refreshPickingStates, 120000); // 10/15: 1분 → 2분 (서버 혼잡 완화)
 // 11/15: 분배(다건 일괄 피킹) 묶음에 들어간 전표 — 다른 검수 화면에서 찍으면 막는다
 let sortLockMap = {};
+(function(){ const h = hxGet('locks', 3 * 60 * 1000); if(h && h.v) sortLockMap = h.v; })(); // 12/13
 let sortReplaying = false; // 분배 화면이 칸 완료 전표를 검수기록으로 넘기는 중이면 잠금 무시
 async function refreshSortLocks(){
   if(!gasWebhookUrl) return;
-  try{ const r = await fetch(gasWebhookUrl + '?action=getSortLocks'); const d = await r.json(); if(d && d.ok && d.map) sortLockMap = d.map; if(d && d.ok && d.salesVer) onSalesVer(d.salesVer); }catch(e){}
+  hxMark('locks');
+  try{ const r = await fetch(gasWebhookUrl + '?action=getSortLocks'); const d = await r.json(); if(d && d.ok && d.map){ sortLockMap = d.map; hxPut('locks', d.map); } if(d && d.ok && d.salesVer) onSalesVer(d.salesVer); }catch(e){}
 }
 /* 11/30: 판매현황이 바뀌었다는 표시(판매현황 시트 메뉴/자동)를 보면 15초 기다렸다가(붙여넣기 끝날 때까지) 판매현황을 새로 받는다.
    페이지는 그대로 — 찍던 전표는 안 날아감. 찍고 있는 전표가 바뀌었으면 경고만 띄움 */
@@ -1327,7 +1346,7 @@ async function applySalesUpdate(sv, tries){
   }
   salesUpdBar(`📢 판매현황이 수정돼서 새로 받았어요 <span style="font-weight:600;opacity:.8">(${who})</span>`, false, 6000);
 }
-setTimeout(refreshSortLocks, 1500);
+setTimeout(() => { if(!hxJust('locks')) refreshSortLocks(); }, 1500);
 setInterval(refreshSortLocks, 20000); // 11/26: 20초마다 (방금 만든 분배 묶음 전표를 검수 화면에서 찍으면 분배 화면으로 넘기려고)
 function salesQtyFromCache(raw){
   try{
@@ -3700,13 +3719,14 @@ function exclusiveEntriesFor(code){
 }
 async function refreshExclusiveAlloc(){
   if(!gasWebhookUrl) return;
+  hxMark('exclusive');
   try{
     const r = await (await fetch(gasWebhookUrl + '?action=getExclusiveAlloc')).json();
     if(r && r.ok && Array.isArray(r.list)){ buildExclusiveIndex(r.list); idbSet('exclusiveAlloc', r.list).catch(()=>{}); }
   }catch(err){ console.warn('완전분배 목록 받기 실패(이전 목록 사용):', err); }
 }
 (async function(){ try{ const saved = await idbGet('exclusiveAlloc'); if(Array.isArray(saved)) buildExclusiveIndex(saved); }catch(e){} })();
-setTimeout(refreshExclusiveAlloc, 3000);
+setTimeout(() => { if(!hxJust('exclusive')) refreshExclusiveAlloc(); }, 3000);
 setInterval(refreshExclusiveAlloc, 5 * 60 * 1000);
 function checkExclusiveOnLoad(company, docKey){
   items.forEach(it => { delete it.exNote; });
@@ -3845,6 +3865,7 @@ function partialProblems(company, items, canon){
 }
 async function refreshPartialAlloc(timeoutMs){
   if(!gasWebhookUrl) return false;
+  hxMark('partial');
   try{
     const res = await fetchWithTimeout(gasWebhookUrl + '?action=getPartialAlloc', {}, timeoutMs || 8000);
     const r = await res.json();
@@ -3853,7 +3874,7 @@ async function refreshPartialAlloc(timeoutMs){
   return false;
 }
 (async function(){ try{ const saved = await idbGet('partialAlloc'); if(saved && Array.isArray(saved.list)) buildPartialIndex(saved); }catch(e){} })();
-setTimeout(() => refreshPartialAlloc(30000), 3500);
+setTimeout(() => { if(!hxJust('partial')) refreshPartialAlloc(30000); }, 3500);
 setInterval(() => refreshPartialAlloc(), 60 * 1000); // 12/07 저녁: 1분마다 (입고·재고이동 바로 반영)
 function showPartialBlock(company, docKey, probs){
   items.forEach(it => { if(probs.some(p => partialCodeIn(p.code, it.code)) && !(it.exNote || '').includes('부분분배')) it.exNote = (it.exNote ? it.exNote + ' · ' : '') + '부분분배 초과'; });
@@ -4192,17 +4213,21 @@ async function refreshSalesCacheInBackground(){
   salesCacheRefreshing = true;
   try{ await refreshSalesCache(); }finally{ salesCacheRefreshing = false; }
 }
-setTimeout(refreshSalesCacheInBackground, 3000); // 페이지 열고 연동주소 복원된 뒤 첫 수신
+// 12/13: 직전 화면(같은 탭)에서 5분 안에 받은 판매현황이 있으면 바로 씀 (뒤에서 새로 받는 건 그대로)
+(function(){ const h = hxGet('sales', 5 * 60 * 1000); if(h && Array.isArray(h.v) && !salesCache){ salesCache = h.v; salesCacheFetchedAt = h.at; } })();
+setTimeout(() => { if(!hxJust('sales')) refreshSalesCacheInBackground(); }, 3000); // 페이지 열고 연동주소 복원된 뒤 첫 수신 (12/13: 분배 화면이 방금 받았으면 건너뜀)
 setInterval(refreshSalesCacheInBackground, 10 * 60 * 1000); // 10/15: 5분 → 10분 (판매현황 통째 받기는 무거움. 없는 전표는 그때그때 1건만 물어봄)
 
 async function refreshSalesCache(){
   if(!gasWebhookUrl) return false;
+  hxMark('sales');
   try{
     const resp = await fetch(gasWebhookUrl + '?action=getAllSalesData');
     const result = await resp.json();
     if(result.ok){
       salesCache = result.rows;
       salesCacheFetchedAt = Date.now();
+      hxPut('sales', result.rows); // 12/13: 화면 넘어가도 바로 쓰게
       return true;
     }
   }catch(err){
@@ -8139,12 +8164,16 @@ const videoRec = (function(){
     renderCandidates();
     $('sortCreate').onclick();
   };
+  let sortFresh = false; // 12/13: 이 화면을 연 뒤 새 목록을 한 번이라도 다 받았는지
   async function refreshAll(){
     $('sortPickInfo').textContent = '새로 받는 중…';
+    const bp = loadBatches(); // 12/13: 묶음 목록도 같이 (예전엔 다 받은 뒤에 따로 받아서 더 기다렸음)
     await Promise.all([refreshSalesCache(), refreshProcessedDocs().catch(() => {}), refreshPickingStates().catch(() => {}), refreshSortLocks(),
-      refreshPartialAlloc(15000).catch(() => {}), (typeof refreshExclusiveAlloc === 'function' ? Promise.resolve(refreshExclusiveAlloc()).catch(() => {}) : null)]);
+      refreshPartialAlloc(15000).catch(() => {}), (typeof refreshExclusiveAlloc === 'function' ? Promise.resolve(refreshExclusiveAlloc()).catch(() => {}) : null),
+      ensureLocOrder()]);
     try{ if(salesCache) buildCandidates(); }catch(e){} // 부분분배·완전분배 다시 계산 → 제외됐던 전표도 풀렸으면 다시 올라옴
-    renderCandidates(); await loadBatches();
+    sortFresh = true;
+    renderCandidates(); await bp;
   }
   $('sortRefresh').onclick = refreshAll;
 
@@ -8198,6 +8227,7 @@ const videoRec = (function(){
       const d = await post({ type:'sortListBatches' });
       if(!d.ok) return;
       batches = d.batches || [];
+      hxPut('batches', batches); // 12/13
       renderActiveList();
     }catch(e){}
   }
@@ -8222,6 +8252,7 @@ const videoRec = (function(){
   $('sortCreate').onclick = async () => {
     const sel = selected.map(k => candidates.find(c => c.canon === k)).filter(Boolean);
     if(!sel.length) return;
+    if(!sortFresh){ say('새 목록 받는 중이에요 — 잠깐 뒤에 다시 눌러주세요'); $('sortPickInfo').textContent = '⏳ 새 목록 받는 중 — 2~3초 뒤에 [묶음 만들기]를 다시 눌러주세요'; return; } // 12/13: 먼저 띄운 목록으로는 묶음을 안 만듦
     const btn = $('sortCreate'); btn.disabled = true; btn.textContent = '만드는 중…';
     try{
       const d = await post({ type:'sortCreateBatch', worker: wsel.value || '미지정', slots: sel.map((c, i) => ({ slot: i + 1, key: c.key, company: c.company, zone: c.zone, qty: c.total, sku: c.sku, items: c.items })) });
@@ -8239,9 +8270,22 @@ const videoRec = (function(){
     }catch(e){ alert('통신 오류: ' + e.message); }
     finally{ btn.textContent = '칸 배정 + 피킹지 출력 ▶'; updateSelInfo(); }
   };
+  // 12/13: 진열순서는 하루에 거의 안 바뀜 → 그날 받은 걸 이 PC에 저장해 두고 바로 씀 (뒤에서 한 번 새로 받아 바꿈)
+  const locDay = () => new Date(Date.now() - 5 * 3600 * 1000).toISOString().slice(0, 10);
+  async function fetchLocOrder(){
+    try{ const d = await post({ type:'getLocationOrder' }, 10000); if(d && d.ok && d.entries){ locOrder = d.entries; try{ localStorage.setItem('locOrderDay', JSON.stringify({ day: locDay(), entries: d.entries })); }catch(e){} return true; } }catch(e){}
+    return false;
+  }
+  let locOrderP = null;
   async function ensureLocOrder(){
     if(locOrder) return locOrder;
-    try{ const d = await post({ type:'getLocationOrder' }, 10000); locOrder = (d && d.ok && d.entries) ? d.entries : []; }catch(e){ locOrder = []; }
+    if(locOrderP) return locOrderP; // 12/13: 동시에 두 번 부르면 한 번만 받음
+    locOrderP = ensureLocOrder_().finally(() => { locOrderP = null; });
+    return locOrderP;
+  }
+  async function ensureLocOrder_(){
+    try{ const o = JSON.parse(localStorage.getItem('locOrderDay') || 'null'); if(o && o.day === locDay() && Array.isArray(o.entries)){ locOrder = o.entries; setTimeout(fetchLocOrder, 4000); return locOrder; } }catch(e){}
+    if(!(await fetchLocOrder())) locOrder = locOrder || [];
     return locOrder;
   }
   function locOf(code){
@@ -10036,8 +10080,13 @@ const videoRec = (function(){
   (async function boot(){
     for(let i = 0; i < 40 && !gasWebhookUrl; i++) await new Promise(r => setTimeout(r, 250));
     if(!gasWebhookUrl){ $('sortPickInfo').textContent = '구글시트 연동 주소가 없어요 — [검수 화면으로]에서 먼저 연결해주세요'; return; }
-    await ensureLocOrder(); // 진열 구역 추천에 필요해서 먼저 받는다
-    await refreshAll();
+    // 12/13: 직전 화면에서 받아둔 게 있으면(판매현황 5분·묶음 목록 2분 안) 먼저 바로 띄우고, 새 목록은 뒤에서 받아 바꿈
+    const freshP = refreshAll(); // 새 목록은 바로 받기 시작 (먼저 띄우는 것과 동시에)
+    if(salesCache){
+      try{ const hb = hxGet('batches', 2 * 60 * 1000); if(hb && Array.isArray(hb.v)){ batches = hb.v; renderActiveList(); } }catch(e){}
+      try{ ensureLocOrder(); buildCandidates(); renderCandidates(); if(!sortFresh) $('sortPickInfo').textContent = '방금 받은 목록으로 먼저 보여줘요 — 새로 받는 중…'; }catch(e){}
+    }
+    await freshP; // 묶음 이어서 하기·묶음 QR은 새로 받은 묶음 목록으로 (진행 수량이 섞이지 않게)
     // 새로고침(자동 업데이트 포함) 뒤에도 하던 묶음을 바로 이어서
     // 11/26: 검수 화면에서 묶음 QR·묶음 전표를 찍고 넘어온 경우 → 그 묶음을 바로 (묶음 QR 찍은 것과 같음)
     let sbParam = ''; try{ sbParam = (new URLSearchParams(location.search).get('sb') || '').trim().toUpperCase(); }catch(e){}
