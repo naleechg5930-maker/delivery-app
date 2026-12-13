@@ -80,6 +80,15 @@
   .pcard .cap{ position:absolute; left:0; right:0; bottom:0; background:rgba(15,23,42,.72); color:#fff; font-size:11px; font-weight:800; padding:3px 7px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .pcard.empty{ width:150px; display:flex; flex-direction:column; align-items:center; justify-content:center; border:2px dashed #CBD5E1; color:var(--sub); font-size:12px; font-weight:700; background:#F8FAFC; text-align:center; padding:6px; }
   .pcard.fail{ width:150px; display:flex; align-items:center; justify-content:center; color:#0369A1; font-size:13px; font-weight:800; background:#E0F2FE; }
+  /* 12/13: 위쪽 1·2·3 */
+  .q3{ display:flex; gap:6px; flex:0 0 auto; }
+  .q{ flex:1; min-width:0; border:2px solid #CBD5E1; border-radius:12px; padding:6px 7px; background:#fff; cursor:pointer; }
+  .q .n{ display:inline-flex; width:22px; height:22px; border-radius:50%; background:#E2E8F0; font-weight:900; font-size:12px; align-items:center; justify-content:center; margin-right:4px; }
+  .q .t{ font-size:11px; color:var(--sub); font-weight:800; }
+  .q .c{ font-size:13px; font-weight:900; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:3px; }
+  .q .d{ font-size:11px; color:var(--sub); font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .q.cur{ border:3px solid var(--blue); background:#F0F9FF; cursor:default; } .q.cur .n{ background:var(--blue); color:#fff; }
+  .q.sk .n{ background:var(--amber); color:#fff; }
   /* 12/13: 작은 지도 / 크게 보기 */
   .mmap{ position:relative; z-index:0; isolation:isolate; height:190px; border-radius:12px; overflow:hidden; border:1px solid #CBD5E1; background:#EEF2F7; flex:0 0 auto; }
   #miniMap{ position:absolute; inset:0; }
@@ -158,6 +167,7 @@
       </div>
     </div>
     <div class="muted center" id="dataInfo"></div>
+    <button class="btn ghost small" id="reloadBtn">🔄 목록 새로 받기 (늦게 출고된 전표가 있을 때)</button>
   </div>
 
   <!-- ② 목록 -->
@@ -169,6 +179,7 @@
 
   <!-- ③ 지금 갈 곳 -->
   <div class="screen" id="stopScreen">
+    <div class="q3" id="q3"></div>
     <div class="nearby" id="nearbyBox"></div>
     <div class="next" id="stopCard">
       <div class="lab" id="stopLab">지금 갈 곳</div>
@@ -224,6 +235,8 @@
   <label class="muted">배송자 이름</label>
   <input id="setDriver" placeholder="예: 정진재">
   <label style="display:flex;gap:8px;align-items:center;font-size:14px"><input type="checkbox" id="setGps" style="width:auto"> GPS로 거리·도착 알림 쓰기</label>
+  <label class="muted">안내 순서</label>
+  <select id="setOrder"><option value="near">📍 가까운 순 (지난 배송 기록 + 내 위치)</option><option value="tab">📋 배송순서 탭 순</option></select>
   <div class="row"><button class="btn ghost small" id="setCancel">닫기</button><button class="btn blue small" id="setSave">저장</button></div>
 </div></div>
 
@@ -299,6 +312,8 @@ let capturedDataUrl = '';
 let posNow = null;          // { lat, lng, acc }
 let nearAlerted = {};
 let doneCountSession = 0;
+let orderMode = LS.get('bgnOrder', 'near');   // 12/13: 'near' = 지난 배송 기록 + 내 위치 / 'tab' = 배송순서 탭 숫자
+let lastPt = null, lastKey = '';               // 12/13: 방금 배송한 자리·장소 (다음 곳은 여기서부터 계산)
 
 function toast(msg, ms){ const t = $('toast'); t.textContent = msg; t.style.display = 'block'; clearTimeout(toast._t); toast._t = setTimeout(() => t.style.display = 'none', ms || 2200); }
 function nowHMS(){ const d = new Date(), z = n => ('0' + n).slice(-2); return `${z(d.getHours())}:${z(d.getMinutes())}:${z(d.getSeconds())}`; }
@@ -330,13 +345,13 @@ function beep(ok){
 /* ===================== 저장 (새로고침해도 이어서) ===================== */
 function saveState(){
   if(!data) return;
-  LS.set('bgnState', JSON.stringify({ day: data.today, selZones, curKey, skipped, doneCountSession }));
+  LS.set('bgnState', JSON.stringify({ day: data.today, selZones, curKey, skipped, doneCountSession, lastPt, lastKey }));
 }
 function loadState(){
   try{
     const st = JSON.parse(LS.get('bgnState', '{}'));
     if(data && st.day === data.today){
-      selZones = st.selZones || []; curKey = st.curKey || ''; skipped = st.skipped || {}; doneCountSession = st.doneCountSession || 0;
+      selZones = st.selZones || []; curKey = st.curKey || ''; skipped = st.skipped || {}; doneCountSession = st.doneCountSession || 0; lastPt = st.lastPt || null; lastKey = st.lastKey || '';
       return true;
     }
   }catch(e){}
@@ -358,15 +373,30 @@ async function loadData(silent){
     // 내가 방금 보낸 건(서버에 아직 안 찍힌 것)은 배송완료로 유지
     const localDone = data ? data.docs.filter(d => d.delivered && d._local).reduce((m, d) => (m[d.documentKey || d.company] = d.delivered, m), {}) : {};
     data = res;
+    data._savedAt = Date.now(); data._url = gasUrl;
     indexLast();
     data.docs.forEach(d => { const k = d.documentKey || d.company; if(!d.delivered && localDone[k]){ d.delivered = localDone[k]; d._local = true; } });
+    buildHist();
     buildStops();
-    $('dataInfo').textContent = `오늘 출고 ${data.docs.length}건 · 배송순서 ${data.route.length}줄 · ${nowHMS()} 기준`;
+    saveData();
+    showDataInfo();
     return true;
   }catch(e){
     if(!silent) $('dataInfo').textContent = '⚠️ 목록을 못 받았어요: ' + e.message + ' (인터넷·설정 주소 확인)';
     return false;
   }
+}
+/* 12/13: 그날 목록은 처음 한 번만 받아서 휴대폰에 저장 → 다시 켜도 바로 뜸 (날짜가 바뀌면 새로 받음) */
+function bizToday(){ const d = new Date(Date.now() - 5 * 3600 * 1000), z = n => ('0' + n).slice(-2); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}`; }
+function saveData(){ if(!data) return; try{ localStorage.setItem('bgnData', JSON.stringify(data)); }catch(e){} }
+function loadCachedData(){
+  try{ const d = JSON.parse(localStorage.getItem('bgnData') || 'null'); if(d && d.ok && d.today === bizToday() && d._url === gasUrl) return d; }catch(e){}
+  return null;
+}
+function showDataInfo(){
+  if(!data) return;
+  const t = new Date(data._savedAt || Date.now()), z = n => ('0' + n).slice(-2);
+  $('dataInfo').textContent = `오늘 출고 ${data.docs.length}건 · 배송순서 ${data.route.length}줄 · ${z(t.getHours())}:${z(t.getMinutes())}에 받은 목록 (하루 한 번 받아 저장)`;
 }
 function post(payload){
   return fetchJson(gasUrl, { method: 'POST', body: JSON.stringify(payload) }, 90000);
@@ -418,12 +448,113 @@ let lastByKey = {};
 function indexLast(){ lastByKey = {}; Object.keys((data && data.last) || {}).forEach(k => { lastByKey[ckey(k)] = data.last[k]; }); }
 function selStops(){ return stops.filter(s => selZones.includes(s.letter)); }
 function curStop(){ return stops.find(s => s.key === curKey) || null; }
+
+/* ===================== 12/13: 순서 — 지난 배송 기록에서 배운 "보통 도는 순서" + 내 위치 =====================
+   - 날짜별 실제 배송 순서(서버 hist)로 "A 다음에 B를 몇 번 갔나"를 세서 구역 안 보통 순서를 만든다
+     (건너편으로 건너가는 타이밍 같은 현장 노하우가 기록에 들어 있음)
+   - 내 위치(또는 방금 배송한 자리)에서 가장 가까운 곳부터 그 순서를 따라가되, 앞/뒤 방향은 전체 거리가 짧은 쪽
+   - 기록이 2번 미만인 곳은 직선거리로 가장 덜 돌아가는 자리에 끼워 넣음 · 기록이 거의 없는 구역은 가까운 순 + 되돌아오기 줄이기 */
+let histPairs = new Map(), histSeen = {};
+function placeIdOf(company){ const r = routeFor({ company, spTag: '' }); return r ? 'R' + r.no : 'U' + ckey(company); }
+function buildHist(){
+  histPairs = new Map(); histSeen = {};
+  if(!data || !data.route) return;
+  const memo = {};
+  (data.hist || []).forEach(day => {
+    const seq = [];
+    (day.s || []).forEach(c => { const id = memo[c] || (memo[c] = placeIdOf(c)); if(!seq.includes(id)) seq.push(id); });
+    seq.forEach((a, i) => {
+      histSeen[a] = (histSeen[a] || 0) + 1;
+      for(let j = i + 1; j < seq.length; j++){ const k = a + '|' + seq[j]; histPairs.set(k, (histPairs.get(k) || 0) + 1); }
+    });
+  });
+}
+const pdist = (a, b) => distM(a.lat, a.lng, b.lat, b.lng);
+function pathLen(start, seq){ let d = 0, p = start; seq.forEach(x => { if(p) d += pdist(p, x); p = x; }); return d; }
+function learnedOrder(list){
+  const score = x => list.reduce((a, y) => {
+    if(y === x) return a;
+    const ab = histPairs.get(x.key + '|' + y.key) || 0, ba = histPairs.get(y.key + '|' + x.key) || 0;
+    return a + (ab + 0.5) / (ab + ba + 1);
+  }, 0);
+  return list.map(x => ({ x, s: score(x) })).sort((a, b) => b.s - a.s || a.x.no - b.x.no).map(o => o.x);
+}
+function cheapestInsert(start, seq, x){
+  let best = seq.length, bestCost = Infinity;
+  for(let i = 0; i <= seq.length; i++){
+    const prev = i === 0 ? start : seq[i - 1], next = seq[i];
+    const c = (prev ? pdist(prev, x) : 0) + (next ? pdist(x, next) : 0) - (prev && next ? pdist(prev, next) : 0);
+    if(c < bestCost){ bestCost = c; best = i; }
+  }
+  seq.splice(best, 0, x);
+}
+function twoOpt(start, seq){
+  for(let guard = 0, improved = true; improved && guard < 40; guard++){
+    improved = false;
+    for(let i = 0; i < seq.length - 1; i++) for(let j = i + 1; j < seq.length; j++){
+      const a = i === 0 ? start : seq[i - 1], b = seq[i], c = seq[j], d = seq[j + 1];
+      const before = (a ? pdist(a, b) : 0) + (d ? pdist(c, d) : 0), after = (a ? pdist(a, c) : 0) + (d ? pdist(b, d) : 0);
+      if(after + 0.5 < before){ const mid = seq.slice(i, j + 1).reverse(); seq.splice(i, j - i + 1, ...mid); improved = true; }
+    }
+  }
+  return seq;
+}
+// start = 출발 지점(위치) · anchor = 지금/방금 배송한 장소 (있으면 기록 순서에서 그 장소 "다음"부터 이어감)
+function routeOrder(start, list, anchor){
+  if(!list.length) return [];
+  const tabSort = (a, b) => a.no - b.no;
+  if(orderMode === 'tab') return list.slice().sort(tabSort);
+  const geo = list.filter(x => x.lat), noGeo = list.filter(x => !x.lat).sort(tabSort);
+  const known = geo.filter(x => (histSeen[x.key] || 0) >= 2), unknown = geo.filter(x => (histSeen[x.key] || 0) < 2);
+  if(anchor && anchor.lat) start = anchor;
+  let seq;
+  const pick = cands => cands.filter(c => c.length).reduce((b, c) => pathLen(start, c) + 0.5 < pathLen(start, b) ? c : b);
+  if(anchor && (histSeen[anchor.key] || 0) >= 2 && known.length >= 1 && !known.includes(anchor)){
+    // 기록 순서 안에서 anchor 다음 곳들 → (끝나면) anchor 앞쪽 곳들. 거꾸로 가는 게 훨씬 짧을 때만 거꾸로
+    const L = learnedOrder(known.concat([anchor])), i = L.indexOf(anchor);
+    const after = L.slice(i + 1), before = L.slice(0, i).reverse();
+    seq = !before.length ? after : !after.length ? before : pick([after.concat(before), before.concat(after)]);
+  } else if(known.length >= 2){
+    const L = learnedOrder(known);
+    if(start){
+      // 출발 지점에서 가장 가까운 곳부터 기록 순서를 따라감 (앞으로/거꾸로 중 짧은 쪽)
+      let i = 0; L.forEach((x, k) => { if(pdist(start, x) < pdist(start, L[i]) - 0.5) i = k; });
+      seq = pick([L.slice(i).concat(L.slice(0, i).reverse()), L.slice(0, i + 1).reverse().concat(L.slice(i + 1))]);
+    } else seq = L;
+    unknown.sort((a, b) => start ? pdist(start, a) - pdist(start, b) : a.no - b.no).forEach(x => cheapestInsert(start, seq, x));
+  } else if(start){
+    seq = []; let p = start; const left = geo.slice();
+    while(left.length){ let k = 0; left.forEach((x, j) => { if(pdist(p, x) < pdist(p, left[k])) k = j; }); p = left.splice(k, 1)[0]; seq.push(p); }
+    twoOpt(start, seq);
+  } else seq = geo.slice().sort(tabSort);
+  return seq.concat(noGeo);
+}
+function gpsPoint(){ return posNow && posNow.acc < 150 ? { lat: posNow.lat, lng: posNow.lng } : null; }
+// 지금 갈 곳(cur)을 뺀 나머지의 순서 — cur 자리에서 이어서. 건너뛴 곳은 맨 뒤
+function planAfter(cur){
+  const list = selStops().filter(x => !x.done && (!cur || x.key !== cur.key));
+  const fresh = list.filter(x => !skipped[x.key]), sk = list.filter(x => skipped[x.key]);
+  const from = cur && cur.lat ? cur : (lastPt || gpsPoint());
+  const a = routeOrder(from, fresh, cur), tail = a.length ? a[a.length - 1] : cur;
+  return a.concat(routeOrder(tail && tail.lat ? tail : from, sk, tail));
+}
+function orderNums(){ const cur = curStop(), m = new Map(); (cur && !cur.done ? [cur] : []).concat(planAfter(cur && !cur.done ? cur : null)).forEach((x, i) => m.set(x.key, i + 1)); return m; }
+function doneCount(){ return selStops().filter(x => x.done).length; }
 function pickNextKey(){
-  const list = selStops();
-  const pending = list.filter(s => !s.done && !skipped[s.key]);
-  if(pending.length) return pending[0].key;
-  const sk = list.filter(s => !s.done);       // 건너뛴 곳만 남았으면 그쪽으로
-  return sk.length ? sk[0].key : '';
+  const list = selStops().filter(s => !s.done);
+  if(!list.length) return '';
+  const fresh = list.filter(s => !skipped[s.key]);
+  const lastStop = lastKey ? stops.find(x => x.key === lastKey) : null; // 방금 배송한 곳 → 기록 순서에서 그다음
+  const a = routeOrder(lastPt || gpsPoint(), fresh.length ? fresh : list, lastStop); // 건너뛴 곳만 남았으면 그쪽으로
+  return a.length ? a[0].key : '';
+}
+function getPosOnce(ms){
+  return new Promise(res => {
+    if(!gpsOn || !navigator.geolocation) return res();
+    let over = false; const t = setTimeout(() => { over = true; res(); }, ms);
+    navigator.geolocation.getCurrentPosition(p => { if(over) return; clearTimeout(t); posNow = { lat: p.coords.latitude, lng: p.coords.longitude, acc: Math.round(p.coords.accuracy || 0) }; res(); },
+      () => { if(!over){ clearTimeout(t); res(); } }, { enableHighAccuracy: true, timeout: ms, maximumAge: 30000 });
+  });
 }
 
 /* ===================== ① 홈: 구역 고르기 ===================== */
@@ -464,20 +595,28 @@ function renderHome(){
   btn.textContent = selZones.length ? (left.length ? `▶ ${selZones.join(' · ')} 구역 배송 시작 (${left.length}곳)` : '고른 구역은 다 끝났어요') : '구역을 골라주세요';
   $('resumeBtn').style.display = curKey && curStop() && !curStop().done ? '' : 'none';
 }
-$('startBtn').addEventListener('click', () => {
+$('startBtn').addEventListener('click', async () => {
   if(!driver){ toast('⚙️ 설정에서 배송자 이름을 먼저 넣어주세요'); openSettings(); return; }
-  if(!curKey || !curStop() || curStop().done || !selZones.includes(curStop().letter)) curKey = pickNextKey();
+  if(!curKey || !curStop() || curStop().done || !selZones.includes(curStop().letter)){
+    lastPt = null; lastKey = ''; // 12/13: 새로 시작 = 지금 내 위치에서 가장 가까운 곳부터
+    if(orderMode === 'near' && gpsOn && !gpsPoint()){ toast('📍 내 위치 확인 중…', 4000); await getPosOnce(5000); }
+    curKey = pickNextKey();
+  }
   saveState(); sendProgress(); renderList(); showScreen('listScreen');
 });
 $('resumeBtn').addEventListener('click', () => { openStop(curKey); });
 
 /* ===================== ② 목록 ===================== */
 function renderList(){
-  const list = selStops();
-  let html = '', lastL = '', i = 0;
+  const sel = selStops(), nums = orderNums();
+  // 12/13: 끝난 곳 → 지금·다음 순서대로 (번호 = 안내 순서)
+  const list = sel.filter(x => x.done).concat(sel.filter(x => !x.done).sort((a, b) => (nums.get(a.key) || 999) - (nums.get(b.key) || 999)));
+  const zoneOrder = selZones.slice();
+  list.sort((a, b) => zoneOrder.indexOf(a.letter) - zoneOrder.indexOf(b.letter));
+  let html = '', lastL = '';
   list.forEach(s => {
-    i++;
-    if(s.letter !== lastL){ lastL = s.letter; html += `<div class="sec">${s.letter} 구역 (${list.filter(x => x.letter === s.letter).length}곳)</div>`; }
+    const i = nums.get(s.key) || '';
+    if(s.letter !== lastL){ lastL = s.letter; html += `<div class="sec">${s.letter} 구역 (${list.filter(x => x.letter === s.letter).length}곳)${orderMode === 'near' ? ' · 가까운 순' : ''}</div>`; }
     const cls = s.done ? 'done' : (s.key === curKey ? 'cur' : (skipped[s.key] ? 'skip' : ''));
     const names = s.docs.map(d => d.company).join(', ');
     const bags = s.docs.reduce((a, d) => a + (Number(d.bagCount) || 0), 0);
@@ -494,7 +633,8 @@ function renderList(){
 }
 $('goCurrentBtn').addEventListener('click', () => { if(!curKey) curKey = pickNextKey(); if(curKey) openStop(curKey); });
 $('changeZoneBtn').addEventListener('click', () => { renderHome(); showScreen('homeScreen'); });
-$('refreshBtn').addEventListener('click', async () => { await loadData(); renderList(); toast('새로고침했어요'); });
+$('refreshBtn').addEventListener('click', async () => { if(await loadData()){ renderList(); toast('목록을 새로 받았어요'); } });
+$('reloadBtn').addEventListener('click', async () => { $('reloadBtn').disabled = true; try{ if(await loadData()){ renderHome(); toast('목록을 새로 받았어요'); } } finally{ $('reloadBtn').disabled = false; } });
 $('listBtn').addEventListener('click', () => { renderList(); showScreen('listScreen'); });
 
 /* ===================== ③ 지금 갈 곳 ===================== */
@@ -507,8 +647,9 @@ function openStop(key){
 }
 function renderStop(){
   const s = curStop(); if(!s) return;
-  const list = selStops(), idx = list.indexOf(s) + 1;
+  const list = selStops(), idx = doneCount() + 1;
   $('stopLab').textContent = s.routed ? `지금 갈 곳 · ${idx}번째 / ${list.length}` : `지금 갈 곳 · ${idx}번째 / ${list.length} (배송순서 탭에 없는 업체)`;
+  renderQ3();
   $('stopZone').textContent = s.zone;
   $('stopPlace').textContent = s.place && s.place !== s.docs.map(d => d.company).join('+') ? '장소: ' + s.place : '';
   $('stopCos').innerHTML = s.docs.map(d => {
@@ -530,6 +671,21 @@ function renderStop(){
   updateGpsBox();
   updateTop();
 }
+/* ===================== 12/13: 위쪽 1·2·3 (지금 · 다음 · 그다음) ===================== */
+const fmtM = m => m >= 1000 ? (m / 1000).toFixed(1) + 'km' : Math.round(m) + 'm';
+const stopName = x => { const p = x.docs.filter(d => !d.delivered), n = (p.length ? p : x.docs); return n[0].company + (n.length > 1 ? ` 외 ${n.length - 1}` : ''); };
+function renderQ3(){
+  const s = curStop(), box = $('q3');
+  if(!s){ box.innerHTML = ''; return; }
+  const items = [s].concat(planAfter(s).slice(0, 2)), lab = ['지금', '다음', '그다음'], me = gpsPoint();
+  box.innerHTML = items.map((x, i) => {
+    const prev = items[i - 1];
+    const d = i === 0 ? (me && x.lat ? '📍 ' + fmtM(pdist(me, x)) : '') : (prev && prev.lat && x.lat ? `${stopName(prev).split(' 외')[0]}에서 ${fmtM(pdist(prev, x))}` : '');
+    return `<div class="q${i === 0 ? ' cur' : ''}${skipped[x.key] ? ' sk' : ''}" data-k="${esc(x.key)}"><div><span class="n">${i + 1}</span><span class="t">${lab[i]}${skipped[x.key] ? ' (건너뜀)' : ''}</span></div><div class="c">${esc(x.zone)} ${esc(stopName(x))}</div><div class="d">${esc(d)}</div></div>`;
+  }).join('');
+  box.querySelectorAll('.q:not(.cur)').forEach(el => el.addEventListener('click', () => { outOfOrder = true; openStop(el.dataset.k); }));
+}
+
 /* ===================== 12/13: 참고사진 (장소 사진 + 지난번 배송 사진) ===================== */
 function photoItems(s){
   const items = s.photos.map((u, i) => ({ u, cap: '📌 장소 사진' + (s.photos.length > 1 ? ' ' + (i + 1) : '') }));
@@ -593,7 +749,8 @@ function spreadOffsets(list){
   return out;
 }
 function meIcon(){ return L.divIcon({ className: '', html: '<div class="me"></div>', iconSize: [16, 16], iconAnchor: [8, 8] }); }
-function stopNo(x){ return selStops().indexOf(x) + 1; }
+let _nums = null;
+function stopNo(x){ return (_nums || orderNums()).get(x.key) || ''; }
 function stopKind(x, cur){ return x.done ? 'done' : (cur && x.key === cur.key ? 'cur' : (skipped[x.key] ? 'skip' : '')); }
 function renderMiniMap(){
   const wrap = $('miniMapWrap'), s = curStop();
@@ -606,8 +763,8 @@ function renderMiniMap(){
     $('miniCover').addEventListener('click', openBigMap);
   }
   miniLayer.clearLayers(); miniMe = null;
-  const list = selStops();
-  const next = list.filter(x => !x.done && x.key !== s.key && !skipped[x.key] && x.lat).slice(0, 3);
+  _nums = orderNums();
+  const next = planAfter(s).filter(x => x.lat).slice(0, 3);
   const off = spreadOffsets([s].concat(next));
   next.slice().reverse().forEach(x => L.marker([x.lat, x.lng], { icon: pinIcon(stopNo(x), '', off.get(x.key)), interactive: false }).addTo(miniLayer));
   L.marker([s.lat, s.lng], { icon: pinIcon(stopNo(s), 'cur', off.get(s.key)), interactive: false, zIndexOffset: 1000 }).addTo(miniLayer);
@@ -638,6 +795,7 @@ function openBigMap(){
     big.on('click', () => { $('mapSheet').classList.remove('show'); setTimeout(() => big.invalidateSize(), 50); });
   }
   bigLayer.clearLayers(); bigMe = null;
+  _nums = orderNums();
   const cur = curStop(), list = selStops().filter(x => x.lat), pts = [];
   const off = spreadOffsets(list);
   // 끝난 곳 → 남은 곳 → 지금 갈 곳 순서로 올려서 지금 갈 곳이 맨 위에 보이게
@@ -655,7 +813,7 @@ function openBigMap(){
   }, 50);
 }
 function showMapSheet(x){
-  bigSel = x;
+  bigSel = x; _nums = orderNums();
   const cur = curStop(), items = photoItems(x);
   const img = $('msImg');
   if(items.length){ img.style.display = ''; img.onerror = () => { img.style.display = 'none'; }; img.src = items[0].u; img.onclick = () => openPhotoViewer(items, 0); } else img.style.display = 'none';
@@ -673,7 +831,7 @@ $('msGo').addEventListener('click', () => {
   const x = bigSel, cur = curStop();
   $('mapOv').classList.remove('show');
   if(!x || x.done) return;
-  if(cur && x.key !== cur.key){ outOfOrder = true; if(!cur.done) skipped[cur.key] = true; }
+  if(cur && x.key !== cur.key) outOfOrder = true; // 12/13: 건너뜀으로 안 돌림 — 남은 곳은 순서 계산이 알아서 다시 끼워 넣음
   openStop(x.key);
 });
 $('msNav').addEventListener('click', () => { const x = bigSel; if(x && x.lat) window.open(`https://www.google.com/maps/search/?api=1&query=${x.lat},${x.lng}`, '_blank'); });
@@ -692,7 +850,7 @@ function updateTop(){
   const bar = $('topProg');
   if(id === 'homeScreen'){ $('topTitle').textContent = '🚚 배송앱(초보자용)'; $('topSub').textContent = (data ? data.today + ' · ' : '') + (driver ? '배송자 ' + driver : '배송자 이름을 설정해주세요'); bar.style.display = 'none'; return; }
   $('topTitle').textContent = `${selZones.join(' · ')} 구역 · ${done} / ${list.length} 완료`;
-  const s = curStop(), nxt = s ? list.filter(x => !x.done && x.key !== s.key && !skipped[x.key])[0] : null;
+  const s = curStop(), nxt = s ? planAfter(s)[0] : null;
   $('topSub').textContent = nxt ? `다음: ${nxt.zone} ${nxt.docs.map(d => d.company).join(', ')}` : '';
   bar.style.display = 'block';
   $('topProgBar').style.width = (list.length ? Math.round(done / list.length * 100) : 0) + '%';
@@ -772,8 +930,8 @@ function acceptDoc(doc, viaList){
   }
   // 다른 장소의 송장 → 순서 확인
   const other = stops.find(x => x.docs.includes(doc));
-  const list = selStops();
-  const io = list.indexOf(other) + 1, ic = list.indexOf(s) + 1;
+  const nums = orderNums();
+  const io = other ? (nums.get(other.key) || 0) : 0, ic = s ? (nums.get(s.key) || 0) : 0;
   beep(false); vib([200, 100, 200]);
   $('warnTitle').textContent = '⚠️ 순서가 달라요';
   $('warnMsg').innerHTML = `지금 찍은 건 <b>${esc(other ? other.zone : doc.zone)} ${esc(doc.company)}</b>${io ? ` (${io}번)` : (other ? ' (고른 구역 밖)' : '')}<br>지금 차례는 <b>${esc(s ? s.zone : '')} ${esc(s ? s.docs.map(d => d.company).join(', ') : '')}</b>${ic ? ` (${ic}번)` : ''}이에요`;
@@ -883,6 +1041,7 @@ $('sendBtn').addEventListener('click', async () => {
       if(!r || !r.ok) throw new Error((r && r.error) || '응답 오류');
       stops.filter(x => x.no === s.no).forEach(x => { x.photos = [r.url].concat(x.photos.slice(1)); });
       (data.route || []).forEach(rt => { if(rt.no === s.no) rt.photo1 = r.url; });
+      saveData();
       toast('📷 참고사진을 등록했어요 — 다음 배송자부터 보여요', 3000);
       pendingMode = ''; openStop(s.key);
     }catch(e){ alert('참고사진 등록 실패: ' + e.message + '\n인터넷 확인 후 다시 시도해주세요.'); }
@@ -909,6 +1068,9 @@ $('sendBtn').addEventListener('click', async () => {
   // 기다리지 않고 바로 다음 안내 (기존 배송앱과 같음). 실패하면 알림
   const nowT = nowHMS();
   got.forEach(d => { d.delivered = nowT; d._local = true; });
+  if(s.lat) lastPt = { lat: s.lat, lng: s.lng }; // 12/13: 다음 곳은 방금 배송한 자리에서부터
+  lastKey = s.key;
+  saveData();
   const list = selStops(), plannedNo = list.indexOf(s) + 1;
   doneCountSession++;
   const dist = (posNow && s.lat) ? Math.round(distM(posNow.lat, posNow.lng, s.lat, s.lng)) : null;
@@ -917,8 +1079,8 @@ $('sendBtn').addEventListener('click', async () => {
   if(!s.done){ /* 같은 장소에 아직 안 찍은 업체가 남음 → 이 장소를 계속 */ }
   scanned = {};
   post(payload).then(r => {
-    if(!r || !r.ok){ alert('⚠️ 방금 배송(' + got.map(d => d.company).join(', ') + ') 전송이 실패했을 수 있어요: ' + (r && r.error) + '\n이 화면을 캡처해서 알려주세요.'); got.forEach(d => { d.delivered = ''; d._local = false; }); buildStops(); }
-  }).catch(err => { alert('⚠️ 전송 실패(인터넷 확인): ' + err.message + '\n' + got.map(d => d.company).join(', ') + ' — 다시 스캔해서 보내주세요.'); got.forEach(d => { d.delivered = ''; d._local = false; }); buildStops(); });
+    if(!r || !r.ok){ alert('⚠️ 방금 배송(' + got.map(d => d.company).join(', ') + ') 전송이 실패했을 수 있어요: ' + (r && r.error) + '\n이 화면을 캡처해서 알려주세요.'); got.forEach(d => { d.delivered = ''; d._local = false; }); buildStops(); saveData(); }
+  }).catch(err => { alert('⚠️ 전송 실패(인터넷 확인): ' + err.message + '\n' + got.map(d => d.company).join(', ') + ' — 다시 스캔해서 보내주세요.'); got.forEach(d => { d.delivered = ''; d._local = false; }); buildStops(); saveData(); });
   got.forEach(d => post({ type: 'beginnerLog', driver, company: d.company, zone: d.zone, documentKey: d.documentKey, plannedNo, actualNo: doneCountSession, outOfOrder: wasOut, distanceM: dist }).catch(() => {}));
   const prevLetter = s.letter;
   if(s.done) curKey = pickNextKey();
@@ -935,9 +1097,9 @@ function showDone(icon, msg, sub, nxt){
   if(pendingMode !== 'delivery'){ box.style.display = 'none'; $('nextBtn').textContent = '처음 화면으로'; $('nextBtn').onclick = () => { renderHome(); showScreen('homeScreen'); }; showScreen('doneScreen'); return; }
   box.style.display = '';
   if(nxt){
-    const list = selStops(), idx = list.indexOf(nxt) + 1;
+    const list = selStops(), idx = doneCount() + 1;
     const zoneChange = list.find(x => x.key === nxt.key) && curStopPrevLetter() !== nxt.letter;
-    box.innerHTML = `<div class="lab">${nxt.done ? '' : `다음 갈 곳 (${idx}번)`}${zoneChange ? ` · ${nxt.letter} 구역 시작` : ''}</div><div class="zone">${esc(nxt.zone)}</div>
+    box.innerHTML = `<div class="lab">${nxt.done ? '' : `다음 갈 곳 (${idx}번째)`}${zoneChange ? ` · ${nxt.letter} 구역 시작` : ''}</div><div class="zone">${esc(nxt.zone)}</div>
       <div style="font-size:20px;font-weight:900">${esc(nxt.docs.filter(d => !d.delivered).map(d => d.company).join(', '))}</div>
       <div class="muted" style="margin-top:4px">봉투 ${nxt.docs.filter(d => !d.delivered).reduce((a, d) => a + (Number(d.bagCount) || 0), 0)}개${nxt.guide ? ' · ' + esc(nxt.guide).slice(0, 50) : ''}</div>`;
     $('nextBtn').textContent = `다음 → ${nxt.docs.filter(d => !d.delivered).map(d => d.company)[0] || ''}${nxt.docs.filter(d => !d.delivered).length > 1 ? ' 외' : ''}로 이동`;
@@ -975,6 +1137,7 @@ function startGps(){
     posNow = { lat: p.coords.latitude, lng: p.coords.longitude, acc: Math.round(p.coords.accuracy || 0) };
     updateGpsBox();
     try{ moveMe(); }catch(e){}
+    try{ if(activeScreen() === 'stopScreen') renderQ3(); }catch(e){}
   }, err => { posNow = null; $('gpsBox').className = 'gps off'; $('gpsBox').textContent = '📍 위치를 못 잡았어요 (' + (err.code === 1 ? '위치 권한을 허용해주세요' : '건물 안이면 밖으로 나가면 잡혀요') + ')'; },
   { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
 }
@@ -998,7 +1161,7 @@ function updateGpsBox(){
     if(cand){
       nb.style.display = 'block';
       nb.innerHTML = `👀 바로 옆: <b>${esc(cand.x.zone)} ${esc(cand.x.docs.filter(d => !d.delivered).map(d => d.company).join(', '))}</b> (약 ${Math.round(cand.d)}m) <button class="btn amber small" style="width:auto;margin-left:6px;padding:6px 10px" id="nearGo">그쪽 먼저</button>`;
-      $('nearGo').onclick = () => { outOfOrder = true; skipped[s.key] = true; openStop(cand.x.key); };
+      $('nearGo').onclick = () => { outOfOrder = true; openStop(cand.x.key); };
     } else nb.style.display = 'none';
   } else nb.style.display = 'none';
 }
@@ -1012,29 +1175,22 @@ function sendProgress(){
   const list = selStops(), s = curStop();
   post({ type: 'beginnerProgress', driver, zones: selZones, done: list.filter(x => x.done).length, total: list.length, current: s ? s.zone + ' ' + s.docs[0].company : '' }).catch(() => {});
 }
-setInterval(sendProgress, 60 * 1000);
-setInterval(async () => {
-  if(!gasUrl || !data) return;
-  const keep = curKey;
-  if(await loadData(true)){
-    if(activeScreen() === 'homeScreen') renderHome();
-    if(activeScreen() === 'listScreen') renderList();
-    if(activeScreen() === 'stopScreen' && curStop()){ const s = curStop(); if(s.done && !Object.keys(scanned).length){ toast(`${s.docs[0].company}은 다른 사람이 배송했어요`, 3000); curKey = pickNextKey(); if(curKey) openStop(curKey); } else renderStop(); }
-  }
-}, 60 * 1000);
+setInterval(sendProgress, 3 * 60 * 1000); // 12/13: 목록은 1분마다 다시 받지 않음 (하루 한 번 받아 저장 · 🔄 새로 받기 버튼)
 
 /* ===================== 배송 규칙 / 설정 ===================== */
 $('noticeBtn').addEventListener('click', () => { $('noticeText').textContent = (data && data.notice) || '아직 배송 규칙이 없어요 (배송기록_백업 → 배송안내 탭)'; $('noticeOv').classList.add('show'); });
 $('noticeClose').addEventListener('click', () => $('noticeOv').classList.remove('show'));
-function openSettings(){ $('setUrl').value = gasUrl; $('setDriver').value = driver; $('setGps').checked = gpsOn; $('settingsOv').classList.add('show'); }
+function openSettings(){ $('setUrl').value = gasUrl; $('setDriver').value = driver; $('setGps').checked = gpsOn; $('setOrder').value = orderMode; $('settingsOv').classList.add('show'); }
 $('settingsBtn').addEventListener('click', openSettings);
 $('setCancel').addEventListener('click', () => $('settingsOv').classList.remove('show'));
 $('setSave').addEventListener('click', async () => {
-  gasUrl = $('setUrl').value.trim(); driver = $('setDriver').value.trim(); gpsOn = $('setGps').checked;
-  LS.set('deliveryGasUrl', gasUrl); LS.set('bgnDriver', driver); LS.set('bgnGps', gpsOn ? '1' : '0');
+  const urlChanged = $('setUrl').value.trim() !== gasUrl;
+  gasUrl = $('setUrl').value.trim(); driver = $('setDriver').value.trim(); gpsOn = $('setGps').checked; orderMode = $('setOrder').value || 'near';
+  LS.set('deliveryGasUrl', gasUrl); LS.set('bgnDriver', driver); LS.set('bgnGps', gpsOn ? '1' : '0'); LS.set('bgnOrder', orderMode);
   $('settingsOv').classList.remove('show');
   if(!gpsOn && gpsWatch !== null){ navigator.geolocation.clearWatch(gpsWatch); gpsWatch = null; }
-  await boot();
+  await boot(urlChanged);
+  if(activeScreen() === 'stopScreen' && curStop()) renderStop();
 });
 $('homeBtn').addEventListener('click', () => { renderHome(); showScreen('homeScreen'); });
 
@@ -1058,10 +1214,11 @@ $('failAck').addEventListener('click', async () => {
 setInterval(checkFailed, 30 * 1000);
 
 /* ===================== 시작 ===================== */
-async function boot(){
+async function boot(force){
   if(!gasUrl){ openSettings(); return; }
-  const ok = await loadData();
-  if(!ok) return;
+  const cached = force ? null : loadCachedData(); // 12/13: 오늘 이미 받은 목록이 있으면 바로 씀 (서버를 안 기다림)
+  if(cached){ data = cached; indexLast(); buildHist(); buildStops(); showDataInfo(); }
+  else { const ok = await loadData(); if(!ok) return; }
   const resumed = loadState();
   renderHome();
   updateTop();
