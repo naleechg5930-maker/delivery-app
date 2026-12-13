@@ -5435,19 +5435,22 @@ function printCompletionLabelInner(companyName, zoneValue, container){
       const num = idx + 1;
       const isLast = idx === bagSizes.length - 1; // 봉투 계산상 진짜 마지막 봉투에만 별표 (박스가 뒤에 와도 상관없음)
       html += buildLabelPageHTML(companyName, zoneValue, buildBagLabelText(total, num), isLast, qrPayload, total);
-      if(wantsPackingList && idx >= printedPackingBagCount){
+      const coSkip = window.__coSkipPack; // 12/13: 같이 검수 — 다른 노트북이 이미 뽑은 봉투 명세서는 건너뜀
+      if(wantsPackingList && idx >= printedPackingBagCount && !(coSkip && coSkip.bag.has(idx))){
         html += buildPackingListPageHTML(num, total, bagContentLists[idx] || []);
       }
     });
     boxScanEvents.forEach((box, idx) => {
       const num = bagSizes.length + idx + 1;
       html += buildLabelPageHTML(companyName, zoneValue, buildBagLabelText(total, num), false, qrPayload, total); // 박스는 별표 안 붙임
-      if(wantsPackingList && idx >= printedBoxEventCount){
+      const coSkip = window.__coSkipPack;
+      if(wantsPackingList && idx >= printedBoxEventCount && !(coSkip && coSkip.box.has(idx))){
         html += buildPackingListPageHTML(num, total, box.items || [box]);
       }
     });
   }
 
+  window.__coSkipPack = null;
   container.innerHTML = html;
   setTimeout(()=>{ waitForImagesThenPrint(container, 3000); }, 100);
 }
@@ -10461,6 +10464,7 @@ const videoRec = (function(){
 
   // ----- 전표를 불러왔을 때 -----
   window.coOnDocLoaded = function(){
+    window.__coSkipPack = null;
     if(window.__sortMode || (typeof sortReplaying !== 'undefined' && sortReplaying)) return;
     stopCo();
     const key = currentDocumentKey; if(!key || !gasWebhookUrl) return;
@@ -10513,7 +10517,7 @@ const videoRec = (function(){
     try{ document.getElementById('companyNameInput').value = ''; document.getElementById('workerBlockOverlay').style.display = 'none'; hideWorkerReminderBanner(); }catch(e){}
     try{ renderTable(); updateProgress(); }catch(e){}
   }
-  function stopCo(){ if(co){ clearTimeout(co.timer); co.stopped = true; } co = null; renderBar(); }
+  function stopCo(){ if(co){ clearTimeout(co.timer); clearTimeout(co.waitHostTimer); co.stopped = true; } co = null; renderBar(); }
 
   // ----- 주고받기 -----
   function schedule(now){
@@ -10531,7 +10535,7 @@ const videoRec = (function(){
     const body = { op: 'sync', documentKey: co.key, worker: currentWorker, mine, ms: nowMs() - (co.role === 'host' && inspectionStartTime ? new Date(inspectionStartTime).getTime() : co.joinedAt) };
     if(scanSequence.length !== co.sentSeqLen) body.seq = packSeq();
     if(boxScanEvents.length !== co.sentBoxLen) body.box = boxScanEvents.map(b => ({ code: b.code, name: b.name, spec: b.spec, qty: b.qty, items: b.items || null }));
-    body.err = { n: errCount, d: errorSkuDetails.slice(-50) };
+    body.err = { n: errCount, d: errorSkuDetails.slice(-50), pp: printedPackingBagCount, pb: printedBoxEventCount }; // 12/13: pp·pb = 이 노트북에서 이미 뽑은 봉투·박스 명세서 수 (서버는 그대로 전달)
     const fresh = scanLogBuffer.slice(co.feedIdx).filter(e => e.ok && !e.skip && !e.cancel).map(e => ({ c: e.code, q: e.qty || 1 }));
     if(fresh.length && withPeers()) body.feed = fresh;
     Object.assign(body, extra || {});
@@ -10638,6 +10642,19 @@ const videoRec = (function(){
       return origCheckAll.apply(this, arguments);
     }
     if(co.claiming) return;
+    // 12/13: 마무리(라벨·봉투명세서·검수기록)는 ★시작한 노트북에서 — 시작한 노트북이 살아 있으면 여기선 완료를 넘기고 기다림
+    //        (30초 안에 안 끝나거나 시작한 노트북 연결이 끊겼으면 예전처럼 이 노트북이 마무리)
+    const hostM = (co.members || []).find(m => m.host);
+    if(co.role !== 'host' && hostM && hostM.id !== CO_ID && hostM.alive && !hostM.left && !partial){
+      if(!co.waitHostAt) co.waitHostAt = nowMs();
+      if(nowMs() - co.waitHostAt < 30000){
+        showBanner('ok', '✅ 다 찼어요 — ★ 시작한 노트북에서 마무리돼요', co.key, `${hostM.worker || '시작한 노트북'} 쪽에서 라벨·봉투명세서·검수기록이 나와요 · 이 노트북은 잠깐 기다려주세요`, '👥');
+        schedule(true);
+        clearTimeout(co.waitHostTimer);
+        co.waitHostTimer = setTimeout(() => { try{ if(co && !co.claimed && !co.stopped) checkAllComplete(); }catch(e){} }, 31000);
+        return;
+      }
+    }
     co.claiming = true;
     showBanner('idle', '👥 완료 확인 중…', co.key, '다른 노트북과 수량을 맞춰보는 중이에요', '⏳');
     (async () => {
@@ -10650,11 +10667,27 @@ const videoRec = (function(){
       // 허락 받음 → 다른 노트북의 봉투·박스·오피킹을 합쳐서 내 노트북에서 라벨·기록
       co.claimed = true;
       const parts = v.parts || [];
+      // 12/13: 에이블리(오더) — 노트북마다 따로 싼 봉투라서 합칠 때 노트북 사이를 봉투 경계로 끊고,
+      //        다른 노트북이 작업 중 이미 뽑은 봉투·박스 명세서는 여기서 다시 안 뽑음
+      const ably = (typeof isAblyOrderCompany === 'function') && isAblyOrderCompany(document.getElementById('companyNameInput').value);
+      const bagsOf = seq => { try{ const r = packBagsForLabels(seq, true); return r ? r.bagSizes.length : 0; }catch(e){ return 0; } };
+      const skipBag = new Set(), skipBox = new Set();
+      let bagOff = ably ? bagsOf(scanSequence.slice()) : 0, boxOff = boxScanEvents.length;
       parts.forEach(p => {
-        (p.seq || []).forEach(s => scanSequence.push(s.bagClose ? { bagClose: true } : { code: s.code, qty: Number(s.qty) || 0 }));
-        (p.box || []).forEach(b => boxScanEvents.push(b));
+        const pseq = (p.seq || []).map(s => s.bagClose ? { bagClose: true } : { code: s.code, qty: Number(s.qty) || 0 });
+        if(ably && pseq.some(s => !s.bagClose)){
+          if(scanSequence.length && !scanSequence[scanSequence.length - 1].bagClose) scanSequence.push({ code: '', qty: 0, bagClose: true });
+          const pp = p.err ? Number(p.err.pp) || 0 : 0, nb = bagsOf(pseq);
+          for(let j = 0; j < Math.min(pp, nb); j++) skipBag.add(bagOff + j);
+          bagOff += nb;
+        }
+        pseq.forEach(s => scanSequence.push(s.bagClose ? { code: '', qty: 0, bagClose: true } : s));
+        const pb = p.err ? Number(p.err.pb) || 0 : 0;
+        (p.box || []).forEach((b, j) => { if(ably && j < pb) skipBox.add(boxOff + j); boxScanEvents.push(b); });
+        boxOff = boxScanEvents.length;
         if(p.err){ errCount += Number(p.err.n) || 0; (p.err.d || []).forEach(d => errorSkuDetails.push(d)); }
       });
+      window.__coSkipPack = ably ? { bag: skipBag, box: skipBox } : null;
       const me = { worker: currentWorker || '미지정', qty: mineTotal(), sku: Object.keys(mineMap()).filter(k => mineMap()[k] > 0).length,
         ms: nowMs() - (co.role === 'host' && inspectionStartTime ? new Date(inspectionStartTime).getTime() : co.joinedAt) };
       const ws = [me].concat(parts.filter(p => Object.keys(p.mine || {}).some(k => p.mine[k] > 0)).map(p => ({ worker: p.worker || '미지정', qty: Object.keys(p.mine || {}).reduce((a, k) => a + (Number(p.mine[k]) || 0), 0), sku: Object.keys(p.mine || {}).filter(k => p.mine[k] > 0).length, ms: Number(p.ms) || 0 })));
