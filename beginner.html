@@ -4,6 +4,9 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>배송앱(초보자용)</title>
+<!-- 12/13: 지도(오픈스트리트맵, 키·로그인 없음) -->
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <!-- 11/05 배송앱(초보자용): 구역 고르기 → 정해둔 순서대로 "지금 갈 곳" 안내 → 송장 스캔 → 사진 → 다음 안내.
      배송 기록·사진·카톡 발송은 기존 배송앱과 똑같은 서버 기능을 그대로 쓴다 (두 앱을 섞어 써도 기록이 꼬이지 않음).
      순서·찾아가는 법·사입자 연락처는 "배송기록_백업" 파일 "배송순서" 탭에서 관리. -->
@@ -69,8 +72,42 @@
   .guide{ background:#FFFBEB; border:1px solid #FDE68A; border-radius:12px; padding:10px; font-size:14px; line-height:1.55; }
   .guide b{ color:#92400E; }
   .note{ background:#FEF2F2; border:1px solid #FECACA; border-radius:12px; padding:10px; font-size:13px; line-height:1.5; color:#991B1B; }
-  .photos{ display:flex; gap:8px; overflow-x:auto; }
+  .photos{ display:flex; gap:8px; overflow-x:auto; flex:0 0 auto; } /* 12/13: 세로로 눌려서 안 보이던 것 고침 */
   .photos img{ height:150px; border-radius:12px; border:1px solid var(--line); background:#F1F5F9; cursor:pointer; flex:0 0 auto; }
+  /* 12/13: 참고사진 카드 (장소 사진 + 지난번 배송 사진) */
+  .pcard{ position:relative; flex:0 0 auto; height:150px; min-width:120px; border-radius:12px; overflow:hidden; border:1px solid var(--line); background:#F1F5F9; cursor:pointer; }
+  .pcard img{ height:150px; border:0; border-radius:0; display:block; }
+  .pcard .cap{ position:absolute; left:0; right:0; bottom:0; background:rgba(15,23,42,.72); color:#fff; font-size:11px; font-weight:800; padding:3px 7px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .pcard.empty{ width:150px; display:flex; flex-direction:column; align-items:center; justify-content:center; border:2px dashed #CBD5E1; color:var(--sub); font-size:12px; font-weight:700; background:#F8FAFC; text-align:center; padding:6px; }
+  .pcard.fail{ width:150px; display:flex; align-items:center; justify-content:center; color:#0369A1; font-size:13px; font-weight:800; background:#E0F2FE; }
+  /* 12/13: 작은 지도 / 크게 보기 */
+  .mmap{ position:relative; z-index:0; isolation:isolate; height:190px; border-radius:12px; overflow:hidden; border:1px solid #CBD5E1; background:#EEF2F7; flex:0 0 auto; }
+  #miniMap{ position:absolute; inset:0; }
+  .mmap .mtag{ position:absolute; right:7px; top:7px; z-index:500; background:rgba(255,255,255,.95); border-radius:8px; padding:4px 8px; font-size:12px; font-weight:800; color:#0369A1; box-shadow:0 1px 4px rgba(0,0,0,.2); pointer-events:none; }
+  .mmap .mleg{ position:absolute; left:7px; bottom:7px; z-index:500; background:rgba(255,255,255,.95); border-radius:8px; padding:3px 7px; font-size:11px; font-weight:800; pointer-events:none; }
+  .mmap .mcover{ position:absolute; inset:0; z-index:450; }
+  .pin{ width:26px; height:26px; border-radius:50%; background:#fff; border:2px solid #334155; color:#334155; font-weight:900; font-size:12px; display:flex; align-items:center; justify-content:center; box-shadow:0 1px 3px rgba(0,0,0,.3); }
+  .pin.cur{ width:34px; height:34px; background:#0284C7; border:3px solid #fff; color:#fff; font-size:15px; box-shadow:0 0 0 3px rgba(2,132,199,.35), 0 2px 6px rgba(0,0,0,.35); }
+  .pin.done{ background:#16A34A; border-color:#fff; color:#fff; }
+  .pin.skip{ background:#F59E0B; border-color:#fff; color:#fff; }
+  .me{ width:16px; height:16px; border-radius:50%; background:#3B82F6; border:3px solid #fff; box-shadow:0 0 0 6px rgba(59,130,246,.25); }
+  #mapOv{ display:none; position:fixed; inset:0; z-index:65; background:#fff; flex-direction:column; }
+  .mmap .leaflet-control-attribution{ font-size:9px; }
+  #mapOv.show{ display:flex; }
+  #mapOv .mh{ background:var(--navy); color:#fff; padding:12px 14px; display:flex; align-items:center; gap:10px; }
+  #mapOv .mh b{ font-size:16px; } #mapOv .mh .x{ font-size:22px; cursor:pointer; padding:0 4px; }
+  #bigMap{ flex:1; }
+  #mapSheet{ display:none; border-top:1px solid var(--line); padding:10px 12px 14px; gap:8px; flex-direction:column; background:#fff; box-shadow:0 -4px 16px rgba(0,0,0,.12); }
+  #mapSheet.show{ display:flex; }
+  #mapSheet .top{ display:flex; gap:10px; align-items:center; }
+  #mapSheet .th{ flex:0 0 84px; height:64px; border-radius:10px; object-fit:cover; background:#F1F5F9; }
+  #mapSheet .tt{ font-size:17px; font-weight:900; } #mapSheet .ts{ font-size:12px; color:var(--sub); line-height:1.4; }
+  /* 사진 크게 보기 */
+  #photoOv{ display:none; position:fixed; inset:0; z-index:75; background:rgba(0,0,0,.92); flex-direction:column; align-items:center; justify-content:center; padding:12px; }
+  #photoOv.show{ display:flex; }
+  #photoOv img{ max-width:100%; max-height:76vh; border-radius:10px; object-fit:contain; }
+  #photoOv .pc{ color:#fff; font-weight:800; font-size:14px; margin:10px 0; text-align:center; }
+  #photoOv .row{ width:100%; max-width:420px; }
   .tel{ display:inline-block; margin:2px 6px 2px 0; padding:6px 10px; border-radius:999px; background:#DCFCE7; color:#166534; font-weight:800; font-size:13px; text-decoration:none; }
   .nearby{ display:none; background:#FEF3C7; border:2px solid var(--amber); border-radius:12px; padding:10px; font-size:14px; font-weight:800; color:#92400E; }
   .scanbox{ border:2px dashed #94A3B8; border-radius:14px; padding:12px; text-align:center; }
@@ -140,11 +177,13 @@
       <div class="cos" id="stopCos"></div>
     </div>
     <div class="gps off" id="gpsBox">📍 위치 확인 중…</div>
+    <div class="mmap" id="miniMapWrap"><div id="miniMap"></div><div class="mcover" id="miniCover"></div><div class="mleg">🔵 나 · 🔷 지금 · ⚪ 다음</div><div class="mtag">🔍 눌러서 크게</div></div>
     <div class="guide" id="stopGuide"></div>
     <div class="note" id="stopNote" style="display:none"></div>
     <div id="stopPhone"></div>
     <div class="photos" id="stopPhotos"></div>
-    <div class="row"><button class="btn ghost small" id="mapBtn">🗺 지도에서 보기</button><button class="btn ghost small" id="listBtn">📋 전체 목록</button></div>
+    <button class="btn ghost small" id="placePhotoBtn">📷 이 장소 참고사진 등록 / 바꾸기</button>
+    <div class="row"><button class="btn ghost small" id="mapBtn">🧭 길찾기</button><button class="btn ghost small" id="listBtn">📋 전체 목록</button></div>
     <div class="scanbox">
       <div style="font-weight:900"><span class="dot"></span><span id="scanMsg">송장을 스캐너로 찍어주세요</span></div>
       <div class="last" id="lastScan"></div>
@@ -163,6 +202,7 @@
     <img id="previewImg" alt="">
     <div class="muted" id="previewInfo"></div>
     <div class="row"><button class="btn ghost" id="retakeBtn">다시 찍기</button><button class="btn amber" id="sendBtn">전송</button></div>
+    <button class="btn ghost small" id="prevCancelBtn" style="display:none">취소 (등록 안 함)</button>
   </div>
 
   <!-- ⑤ 완료 → 다음 안내 -->
@@ -218,6 +258,23 @@
   <h3>⚠️ 카톡 자동발송 실패</h3><div id="failList" style="font-size:13px;line-height:1.6"></div>
   <button class="btn amber small" id="failAck">확인했습니다</button>
 </div></div>
+
+<!-- 12/13: 지도 크게 보기 -->
+<div id="mapOv">
+  <div class="mh"><span class="x" id="mapClose">←</span><div><b id="mapTitle">구역 지도</b><div style="font-size:11.5px;opacity:.85">번호 = 배송 순서 · 초록 = 끝난 곳 · 주황 = 건너뛴 곳 · 핀을 누르면 정보</div></div></div>
+  <div id="bigMap"></div>
+  <div id="mapSheet">
+    <div class="top"><img class="th" id="msImg" alt=""><div style="flex:1;min-width:0"><div class="tt" id="msTitle"></div><div class="ts" id="msSub"></div></div></div>
+    <div class="row"><button class="btn blue small" id="msGo">이 곳 먼저 가기</button><button class="btn ghost small" id="msNav">🧭 길찾기</button></div>
+  </div>
+</div>
+
+<!-- 12/13: 사진 크게 보기 -->
+<div id="photoOv">
+  <img id="pvImg" alt="">
+  <div class="pc" id="pvCap"></div>
+  <div class="row"><button class="btn ghost small" id="pvPrev">◀ 이전</button><button class="btn small" id="pvClose">닫기</button><button class="btn ghost small" id="pvNext">다음 ▶</button></div>
+</div>
 
 <div class="toast" id="toast"></div>
 
@@ -301,6 +358,7 @@ async function loadData(silent){
     // 내가 방금 보낸 건(서버에 아직 안 찍힌 것)은 배송완료로 유지
     const localDone = data ? data.docs.filter(d => d.delivered && d._local).reduce((m, d) => (m[d.documentKey || d.company] = d.delivered, m), {}) : {};
     data = res;
+    indexLast();
     data.docs.forEach(d => { const k = d.documentKey || d.company; if(!d.delivered && localDone[k]){ d.delivered = localDone[k]; d._local = true; } });
     buildStops();
     $('dataInfo').textContent = `오늘 출고 ${data.docs.length}건 · 배송순서 ${data.route.length}줄 · ${nowHMS()} 기준`;
@@ -351,8 +409,13 @@ function buildStops(){
     s.done = s.docs.every(d => d.delivered);
     const hub = (data.hubs || []).find(h => zoneShort(h.zone) === s.zone);
     s.hub = hub || null;
+    // 12/13: 이 장소 업체들의 지난번 배송사진 중 가장 최근 것
+    s.last = null;
+    s.docs.forEach(d => { const L = lastByKey[ckey(d.company)]; if(L && (!s.last || L.t > s.last.t)) s.last = Object.assign({ company: d.company }, L); });
   });
 }
+let lastByKey = {};
+function indexLast(){ lastByKey = {}; Object.keys((data && data.last) || {}).forEach(k => { lastByKey[ckey(k)] = data.last[k]; }); }
 function selStops(){ return stops.filter(s => selZones.includes(s.letter)); }
 function curStop(){ return stops.find(s => s.key === curKey) || null; }
 function pickNextKey(){
@@ -459,12 +522,162 @@ function renderStop(){
     const num = (p.match(/01[016789][\d\- ]{7,11}\d/) || [''])[0].replace(/[\s-]/g, '');
     return num ? `<a class="tel" href="tel:${num}">${esc(p)}</a>` : esc(p);
   }).join('') : '';
-  $('stopPhotos').innerHTML = s.photos.map(u => `<img src="${esc(u)}" alt="참고 사진" loading="lazy" onerror="this.style.display='none'" onclick="window.open(this.src,'_blank')">`).join('');
+  renderPhotos(s);
+  $('placePhotoBtn').style.display = s.routed ? '' : 'none';
   $('mapBtn').style.display = s.lat ? '' : 'none';
+  renderMiniMap();
   updateScanState();
   updateGpsBox();
   updateTop();
 }
+/* ===================== 12/13: 참고사진 (장소 사진 + 지난번 배송 사진) ===================== */
+function photoItems(s){
+  const items = s.photos.map((u, i) => ({ u, cap: '📌 장소 사진' + (s.photos.length > 1 ? ' ' + (i + 1) : '') }));
+  if(s.last) items.push({ u: s.last.u, cap: `🕘 지난번 배송 ${s.last.d}${s.docs.length > 1 ? ' · ' + s.last.company : ''}` });
+  return items;
+}
+const bigUrl = u => /drive\.google\.com\/thumbnail/.test(u) ? u.replace(/sz=w\d+/, 'sz=w2000') : u;
+function renderPhotos(s){
+  const items = photoItems(s);
+  let html = '';
+  if(s.routed && !s.photos.length) html += `<div class="pcard empty" onclick="$('placePhotoBtn').click()"><div style="font-size:24px">📷</div>장소 사진이 아직 없어요<br>눌러서 등록</div>`;
+  html += items.map((it, i) => `<div class="pcard" data-i="${i}"><img src="${esc(it.u)}" alt="참고 사진" loading="lazy" referrerpolicy="no-referrer" onerror="photoFail(this)"><div class="cap">${esc(it.cap)}</div></div>`).join('');
+  $('stopPhotos').innerHTML = html;
+  $('stopPhotos').querySelectorAll('.pcard[data-i]').forEach(el => el.addEventListener('click', () => { if(!el.classList.contains('fail')) openPhotoViewer(items, Number(el.dataset.i)); }));
+}
+// 사진이 안 열리면: 드라이브 썸네일은 다른 주소로 한 번 더, 그래도 안 되면 "사진 열기" 버튼
+function photoFail(img){
+  const m = img.src.match(/drive\.google\.com\/thumbnail\?id=([\w-]+)/);
+  if(m && !img.dataset.alt){ img.dataset.alt = '1'; img.src = 'https://lh3.googleusercontent.com/d/' + m[1] + '=w1000'; return; }
+  const card = img.closest('.pcard');
+  const src = img.dataset.alt && m ? 'https://drive.google.com/file/d/' + m[1] + '/view' : img.src;
+  if(card){
+    card.classList.add('fail');
+    card.innerHTML = `<a href="${esc(src)}" target="_blank" rel="noopener" style="color:#0369A1;text-decoration:none;text-align:center;padding:6px">📷 참고사진 열기<br><span style="font-size:11px;font-weight:600">(${esc((card.querySelector('.cap') || {}).textContent || '')})</span></a>`;
+    return;
+  }
+  const a = document.createElement('a');
+  a.href = src; a.target = '_blank'; a.rel = 'noopener'; a.className = 'tel';
+  a.style.cssText = 'background:#E0F2FE;color:#0369A1;align-self:center';
+  a.textContent = '📷 참고사진 열기';
+  img.replaceWith(a);
+}
+let pvItems = [], pvIdx = 0;
+function openPhotoViewer(items, i){ pvItems = items; pvIdx = i; showPv(); $('photoOv').classList.add('show'); }
+function showPv(){
+  const it = pvItems[pvIdx]; if(!it) return;
+  $('pvImg').onerror = () => { $('pvImg').onerror = null; $('pvImg').src = it.u; };
+  $('pvImg').src = bigUrl(it.u);
+  $('pvCap').textContent = `${it.cap}  (${pvIdx + 1}/${pvItems.length})`;
+  $('pvPrev').disabled = pvIdx === 0; $('pvNext').disabled = pvIdx >= pvItems.length - 1;
+}
+$('pvPrev').addEventListener('click', () => { if(pvIdx > 0){ pvIdx--; showPv(); } });
+$('pvNext').addEventListener('click', () => { if(pvIdx < pvItems.length - 1){ pvIdx++; showPv(); } });
+$('pvClose').addEventListener('click', () => $('photoOv').classList.remove('show'));
+(() => { let x0 = null; const ov = $('photoOv');
+  ov.addEventListener('touchstart', e => { x0 = e.touches[0].clientX; }, { passive: true });
+  ov.addEventListener('touchend', e => { if(x0 === null) return; const dx = e.changedTouches[0].clientX - x0; x0 = null;
+    if(dx < -50 && pvIdx < pvItems.length - 1){ pvIdx++; showPv(); } else if(dx > 50 && pvIdx > 0){ pvIdx--; showPv(); } }, { passive: true });
+})();
+
+/* ===================== 12/13: 지도 (작은 지도 · 크게 보기) ===================== */
+const TILE_URL = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
+let mini = null, miniLayer = null, miniMe = null, big = null, bigLayer = null, bigMe = null, bigSel = null;
+const hasMap = () => typeof L !== 'undefined';
+function pinIcon(text, kind, dx){ const sz = kind === 'cur' ? 34 : 26; return L.divIcon({ className: '', html: `<div class="pin ${kind || ''}">${text}</div>`, iconSize: [sz, sz], iconAnchor: [sz / 2 - (dx || 0), sz / 2] }); }
+// 몇 m 안 떨어진 장소(같은 건물 앞 등)는 핀이 겹쳐서 → 옆으로 나란히 벌려서 보여줌 (화면 픽셀 기준이라 확대해도 안 겹침)
+function spreadOffsets(list){
+  const out = new Map(), groups = [];
+  list.forEach(x => { const g = groups.find(g => distM(g[0].lat, g[0].lng, x.lat, x.lng) < 12); if(g) g.push(x); else groups.push([x]); });
+  groups.forEach(g => g.forEach((x, j) => out.set(x.key, g.length > 1 ? Math.round((j - (g.length - 1) / 2) * 30) : 0)));
+  return out;
+}
+function meIcon(){ return L.divIcon({ className: '', html: '<div class="me"></div>', iconSize: [16, 16], iconAnchor: [8, 8] }); }
+function stopNo(x){ return selStops().indexOf(x) + 1; }
+function stopKind(x, cur){ return x.done ? 'done' : (cur && x.key === cur.key ? 'cur' : (skipped[x.key] ? 'skip' : '')); }
+function renderMiniMap(){
+  const wrap = $('miniMapWrap'), s = curStop();
+  if(!hasMap() || !s || !s.lat){ wrap.style.display = 'none'; return; }
+  wrap.style.display = '';
+  if(!mini){
+    mini = L.map('miniMap', { zoomControl: false, attributionControl: true, dragging: false, scrollWheelZoom: false, doubleClickZoom: false, touchZoom: false, boxZoom: false, keyboard: false, tap: false });
+    L.tileLayer(TILE_URL, { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(mini);
+    miniLayer = L.layerGroup().addTo(mini);
+    $('miniCover').addEventListener('click', openBigMap);
+  }
+  miniLayer.clearLayers(); miniMe = null;
+  const list = selStops();
+  const next = list.filter(x => !x.done && x.key !== s.key && !skipped[x.key] && x.lat).slice(0, 3);
+  const off = spreadOffsets([s].concat(next));
+  next.slice().reverse().forEach(x => L.marker([x.lat, x.lng], { icon: pinIcon(stopNo(x), '', off.get(x.key)), interactive: false }).addTo(miniLayer));
+  L.marker([s.lat, s.lng], { icon: pinIcon(stopNo(s), 'cur', off.get(s.key)), interactive: false, zIndexOffset: 1000 }).addTo(miniLayer);
+  const pts = [[s.lat, s.lng]];
+  if(posNow && distM(posNow.lat, posNow.lng, s.lat, s.lng) < 2000){ miniMe = L.marker([posNow.lat, posNow.lng], { icon: meIcon(), interactive: false, zIndexOffset: 2000 }).addTo(miniLayer); pts.push([posNow.lat, posNow.lng]); }
+  if(next[0]) pts.push([next[0].lat, next[0].lng]);
+  setTimeout(() => {
+    mini.invalidateSize();
+    if(pts.length > 1) mini.fitBounds(L.latLngBounds(pts), { padding: [30, 30], maxZoom: 18 }); else mini.setView(pts[0], 18);
+  }, 30);
+}
+function moveMe(){
+  if(!hasMap() || !posNow) return;
+  if(miniMe) miniMe.setLatLng([posNow.lat, posNow.lng]);
+  else if(mini && activeScreen() === 'stopScreen') renderMiniMap();
+  if(big && $('mapOv').classList.contains('show')){
+    if(bigMe) bigMe.setLatLng([posNow.lat, posNow.lng]); else bigMe = L.marker([posNow.lat, posNow.lng], { icon: meIcon(), interactive: false, zIndexOffset: 2000 }).addTo(bigLayer);
+  }
+}
+function openBigMap(){
+  if(!hasMap()) return;
+  $('mapOv').classList.add('show');
+  $('mapTitle').textContent = `${selZones.join(' · ')} 구역 지도`;
+  if(!big){
+    big = L.map('bigMap', { zoomControl: true, attributionControl: true });
+    L.tileLayer(TILE_URL, { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(big);
+    bigLayer = L.layerGroup().addTo(big);
+    big.on('click', () => { $('mapSheet').classList.remove('show'); setTimeout(() => big.invalidateSize(), 50); });
+  }
+  bigLayer.clearLayers(); bigMe = null;
+  const cur = curStop(), list = selStops().filter(x => x.lat), pts = [];
+  const off = spreadOffsets(list);
+  // 끝난 곳 → 남은 곳 → 지금 갈 곳 순서로 올려서 지금 갈 곳이 맨 위에 보이게
+  list.slice().sort((a, b) => (a.done ? 0 : 1) - (b.done ? 0 : 1) || (cur && a.key === cur.key ? 1 : 0) - (cur && b.key === cur.key ? 1 : 0)).forEach(x => {
+    const k = stopKind(x, cur);
+    const m = L.marker([x.lat, x.lng], { icon: pinIcon(x.done ? '✓' : stopNo(x), k, off.get(x.key)), zIndexOffset: k === 'cur' ? 1000 : 0 }).addTo(bigLayer);
+    m.on('click', e => { L.DomEvent.stopPropagation(e); showMapSheet(x); });
+    pts.push([x.lat, x.lng]);
+  });
+  if(posNow){ bigMe = L.marker([posNow.lat, posNow.lng], { icon: meIcon(), interactive: false, zIndexOffset: 2000 }).addTo(bigLayer); if(!pts.length || distM(posNow.lat, posNow.lng, pts[0][0], pts[0][1]) < 3000) pts.push([posNow.lat, posNow.lng]); }
+  if(cur && cur.lat) showMapSheet(cur); else $('mapSheet').classList.remove('show');
+  setTimeout(() => {
+    big.invalidateSize();
+    if(pts.length > 1) big.fitBounds(L.latLngBounds(pts), { padding: [40, 40], maxZoom: 19 }); else if(pts.length) big.setView(pts[0], 18);
+  }, 50);
+}
+function showMapSheet(x){
+  bigSel = x;
+  const cur = curStop(), items = photoItems(x);
+  const img = $('msImg');
+  if(items.length){ img.style.display = ''; img.onerror = () => { img.style.display = 'none'; }; img.src = items[0].u; img.onclick = () => openPhotoViewer(items, 0); } else img.style.display = 'none';
+  const names = x.docs.filter(d => !d.delivered).map(d => d.company).join(', ') || x.docs.map(d => d.company).join(', ');
+  $('msTitle').textContent = `${x.done ? '✓ 끝남' : stopNo(x) + '번'} · ${x.zone} ${names}`;
+  $('msSub').textContent = [x.guide, x.note ? '⚠️ ' + x.note : ''].filter(Boolean).join(' · ').slice(0, 90) || '찾아가는 법이 아직 없어요';
+  const go = $('msGo');
+  if(x.done){ go.style.display = 'none'; }
+  else if(cur && x.key === cur.key){ go.style.display = ''; go.textContent = '지금 갈 곳이에요 — 닫기'; go.className = 'btn ghost small'; }
+  else { go.style.display = ''; go.textContent = '이 곳 먼저 가기'; go.className = 'btn blue small'; }
+  $('mapSheet').classList.add('show');
+  setTimeout(() => big && big.invalidateSize(), 50);
+}
+$('msGo').addEventListener('click', () => {
+  const x = bigSel, cur = curStop();
+  $('mapOv').classList.remove('show');
+  if(!x || x.done) return;
+  if(cur && x.key !== cur.key){ outOfOrder = true; if(!cur.done) skipped[cur.key] = true; }
+  openStop(x.key);
+});
+$('msNav').addEventListener('click', () => { const x = bigSel; if(x && x.lat) window.open(`https://www.google.com/maps/search/?api=1&query=${x.lat},${x.lng}`, '_blank'); });
+$('mapClose').addEventListener('click', () => $('mapOv').classList.remove('show'));
 function updateScanState(){
   const s = curStop(); if(!s) return;
   const pend = s.docs.filter(d => !d.delivered);
@@ -610,6 +823,7 @@ $('camClose').addEventListener('click', closeCam);
 
 /* ===================== 사진 → 전송 ===================== */
 $('photoBtn').addEventListener('click', () => { pendingMode = 'delivery'; $('photoInput').click(); });
+$('placePhotoBtn').addEventListener('click', () => { if(!curStop() || !curStop().routed) return; pendingMode = 'place'; $('photoInput').click(); }); // 12/13
 document.querySelectorAll('.ms').forEach(b => b.addEventListener('click', () => {
   if(!gasUrl){ openSettings(); return; }
   pendingMode = 'milestone:' + b.dataset.ms; $('photoInput').click();
@@ -631,10 +845,15 @@ $('photoInput').addEventListener('change', e => {
       const s = curStop(), got = s ? s.docs.filter(d => !d.delivered && scanned[d.documentKey || d.company]) : [];
       $('previewTitle').textContent = '배송 사진 확인';
       $('previewInfo').textContent = got.map(d => `${d.company} ${d.bagCount || ''}봉투`).join(', ') + ' — 배송 위치가 잘 보이게 넓게 찍혔는지 확인하세요';
+    } else if(pendingMode === 'place'){
+      const s = curStop();
+      $('previewTitle').textContent = '📷 장소 참고사진 확인';
+      $('previewInfo').textContent = `${s ? s.zone + ' ' + s.docs.map(d => d.company).join(', ') : ''} — 이 장소를 찾기 쉽게 넓게 찍혔는지 확인하세요. 다음 배송자부터 이 사진이 보여요 (거래처에는 안 보내요)`;
     } else {
       $('previewTitle').textContent = pendingMode.split(':')[1] + ' 사진 확인';
       $('previewInfo').textContent = '';
     }
+    $('prevCancelBtn').style.display = pendingMode === 'place' ? '' : 'none';
     showScreen('previewScreen');
   };
   rd.readAsDataURL(f);
@@ -653,8 +872,23 @@ function resizeImage(dataUrl, maxSize, quality){
     img.src = dataUrl;
   });
 }
+$('prevCancelBtn').addEventListener('click', () => { pendingMode = ''; if(curKey) openStop(curKey); else showScreen('homeScreen'); });
 $('sendBtn').addEventListener('click', async () => {
   if(!capturedDataUrl) return;
+  if(pendingMode === 'place'){ // 12/13: 장소 참고사진 등록·바꾸기 (배송 기록·카톡과 무관)
+    const s = curStop(); if(!s) return;
+    $('sendBtn').disabled = true;
+    try{
+      const r = await post({ type: 'beginnerSetPlacePhoto', no: s.no, image: capturedDataUrl, driver });
+      if(!r || !r.ok) throw new Error((r && r.error) || '응답 오류');
+      stops.filter(x => x.no === s.no).forEach(x => { x.photos = [r.url].concat(x.photos.slice(1)); });
+      (data.route || []).forEach(rt => { if(rt.no === s.no) rt.photo1 = r.url; });
+      toast('📷 참고사진을 등록했어요 — 다음 배송자부터 보여요', 3000);
+      pendingMode = ''; openStop(s.key);
+    }catch(e){ alert('참고사진 등록 실패: ' + e.message + '\n인터넷 확인 후 다시 시도해주세요.'); }
+    finally{ $('sendBtn').disabled = false; }
+    return;
+  }
   if(pendingMode.indexOf('milestone:') === 0){
     const ms = pendingMode.split(':')[1];
     $('sendBtn').disabled = true;
@@ -740,6 +974,7 @@ function startGps(){
   gpsWatch = navigator.geolocation.watchPosition(p => {
     posNow = { lat: p.coords.latitude, lng: p.coords.longitude, acc: Math.round(p.coords.accuracy || 0) };
     updateGpsBox();
+    try{ moveMe(); }catch(e){}
   }, err => { posNow = null; $('gpsBox').className = 'gps off'; $('gpsBox').textContent = '📍 위치를 못 잡았어요 (' + (err.code === 1 ? '위치 권한을 허용해주세요' : '건물 안이면 밖으로 나가면 잡혀요') + ')'; },
   { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
 }
