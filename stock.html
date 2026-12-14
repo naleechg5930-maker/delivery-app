@@ -1261,6 +1261,11 @@ $('adjSave').addEventListener('click', async () => {
     const code = adjCode;
     if(res.same) setStatus('findStatus', 'info', `서버 기준으로도 이미 ${fmt(res.actual)}개라 안 고쳤어요.`);
     else setStatus('findStatus', 'ok', `📝 ${code} ${fmt(res.before)} → ${fmt(res.actual)} (${res.diff > 0 ? '+' : ''}${fmt(res.diff)}) 저장했어요 · 모두에게 반영돼요${res.before !== adjNowQty ? ` (그 사이 서버 기준 수량이 ${fmt(res.before)}개였어요)` : ''}`);
+    if(res.autoReq){ // 12/14: 고치면 로봇이 자동으로 보냄
+      if(robotStatus) robotStatus.req = res.autoReq;
+      setStatus('findStatus', 'ok', $('findStatus').textContent + `\n🤖 ${res.autoReq.dueAt || ''}쯤 로봇이 자동으로 이카운트에 보내요`);
+      setTimeout(loadAdjusts, 100000); setTimeout(loadAdjusts, 160000);
+    }
     loadAdjusts();
     await loadStock(true);
     if(stock && stock.items && lastCode === code) showItem(code, true);
@@ -1325,11 +1330,14 @@ function robotRender(){
   let h = on ? `<span style="color:#15803D;font-weight:800">● 켜짐</span> (${esc((st.beat && st.beat.pc) || '')} · ${esc((st.beat && st.beat.at) || '')})`
              : `<span style="color:#B91C1C;font-weight:800">● 꺼짐</span>${st.beat ? ' · 마지막 ' + esc(st.beat.at) : ''} — 아래 직접 올리기로 해주세요`;
   if(st.beat && st.beat.state) h += `<br>${esc(st.beat.state)}`;
-  if(st.req) h += `<br><span style="color:#B45309;font-weight:800">⏳ 보내기 요청 대기 중 (${esc(st.req.at)} · ${esc(st.req.who)})</span>`;
+  const autoWait = !!(st.req && st.req.due && Date.now() < st.req.due); // 12/14: 재고 수정 → 1분 30초 뒤 자동 보내기
+  if(st.req) h += autoWait
+    ? `<br><span style="color:#0369A1;font-weight:800">⏳ 재고 수정 → ${esc(st.req.dueAt || '')}쯤 로봇이 자동으로 이카운트에 보내요 (그 사이 더 고친 건 같이 보내요)</span>`
+    : `<br><span style="color:#B45309;font-weight:800">⏳ 보내기 요청 대기 중 (${esc(st.req.at)} · ${esc(st.req.who)})</span>`;
   if(st.last) h += `<br>마지막 처리 ${esc(st.last.at)} · 성공 ${st.last.ok} · 실패 ${st.last.bad}${st.last.note ? ' · ' + esc(st.last.note) : ''}`;
   el.innerHTML = h;
-  b.disabled = !n || !!st.req;
-  b.textContent = st.req ? '⏳ 로봇이 보내는 중…' : n ? `🤖 지금 이카운트로 보내기 (${n}건)` : '보낼 실사 조정이 없어요';
+  b.disabled = !n || (!!st.req && !autoWait);
+  b.textContent = autoWait ? `🤖 기다리지 말고 지금 보내기 (${n}건)` : st.req ? '⏳ 로봇이 보내는 중…' : n ? `🤖 지금 이카운트로 보내기 (${n}건)` : '보낼 실사 조정이 없어요';
 }
 $('robotSend').addEventListener('click', async () => {
   let who = adjWho();
