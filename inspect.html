@@ -438,9 +438,8 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
        별표는 숫자 "위"에 따로 띄운다 (예전엔 숫자 오른쪽에 붙어서 숫자가 왼쪽으로 밀리며 QR에 가려졌음) */
     .label-bagnum{ flex:0 0 40mm; font-size:13mm; font-weight:800; color:#000; text-align:right; white-space:nowrap; position:relative; }
     .label-star{ position:absolute; right:0; bottom:100%; margin-bottom:-7mm; font-size:20mm; font-weight:900; line-height:1; }
-    /* 12/15: 거래명세표 들어가는 봉투(마지막 봉투) — 번호를 검정 반전 + 위에 "★ 명세표" 표 (작은 * 는 감열지에서 잘 안 보였음) */
-    .label-inv{ display:inline-block; background:#000; color:#fff; border-radius:2mm; padding:0 2mm; line-height:1.15; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
-    .label-mtag{ position:absolute; right:0; bottom:100%; margin-bottom:1.5mm; background:#000; color:#fff; font-size:6.5mm; font-weight:900; line-height:1.2; padding:0.6mm 2mm; border-radius:1.5mm; white-space:nowrap; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+    /* 12/15: 거래명세표 들어가는 봉투(마지막 봉투) — 번호 위에 "★ 명세표" 글자 (작은 * 는 감열지에서 잘 안 보였음 · 검정 반전은 잉크 아까워서 뺌) */
+    .label-mtag{ position:absolute; right:0; bottom:100%; margin-bottom:0.5mm; color:#000; font-size:8mm; font-weight:900; line-height:1.1; white-space:nowrap; }
     .label-delivery-qr{ width:24mm; height:24mm; position:absolute; top:60%; left:50%; transform:translate(-50%,-50%); background:#fff; z-index:5; }
 
     .packing-list-page{ align-items:stretch; justify-content:flex-start; }
@@ -5257,7 +5256,7 @@ function buildLabelPageHTML(companyName, zoneValue, bagLabelText, isLast, delive
   const fontSize = fitVendorFontSize(name);
   const { x, y } = getLabelOffsets();
   const bagNumHtml = bagLabelText
-    ? (isLast ? `<span class="label-mtag">★ 명세표</span><span class="label-inv">${escapeHtml(bagLabelText)}</span>` : escapeHtml(bagLabelText)) // 12/15: A안
+    ? (isLast ? `<span class="label-mtag">★ 명세표</span>${escapeHtml(bagLabelText)}` : escapeHtml(bagLabelText)) // 12/15: 번호 위 "★ 명세표"
     : '';
   const qrHtml = deliveryQrPayload
     ? `<img class="label-delivery-qr delivery-qr-img" src="${labelQrSrc(deliveryQrPayload)}" alt="배송 QR">`
