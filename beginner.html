@@ -66,6 +66,7 @@
   .coit{ display:flex; align-items:center; gap:8px; background:#fff; border:2px solid #E2E8F0; border-radius:10px; padding:8px 10px; font-size:17px; font-weight:900; }
   .coit .b{ margin-left:auto; font-size:13px; color:var(--sub); font-weight:700; white-space:nowrap; }
   .coit.scanned{ border-color:var(--ok); background:#F0FDF4; } .coit.scanned::before{ content:'✅'; }
+  .coit{ cursor:pointer; -webkit-tap-highlight-color:transparent; user-select:none; } .coit:active{ transform:scale(.99); }
   .coit.wait::before{ content:'⬜'; } .coit.delivered{ opacity:.5; } .coit.delivered::before{ content:'✔️'; }
   .gps{ display:flex; align-items:center; gap:8px; font-size:14px; font-weight:800; background:#EEF2FF; color:#3730A3; border-radius:10px; padding:8px 10px; }
   .gps.near{ background:#DCFCE7; color:#166534; } .gps.off{ background:#F1F5F9; color:var(--sub); font-weight:600; }
@@ -655,8 +656,16 @@ function renderStop(){
   $('stopPlace').textContent = s.place && s.place !== s.docs.map(d => d.company).join('+') ? '장소: ' + s.place : '';
   $('stopCos').innerHTML = s.docs.map(d => {
     const st = d.delivered ? 'delivered' : (scanned[d.documentKey || d.company] ? 'scanned' : 'wait');
-    return `<div class="coit ${st}"><span>${esc(d.company)}</span><span class="b">${d.spTag === 'SP' ? '샘플 · ' : ''}${esc(d.bagCount || '?')}봉투${d.delivered ? ' · 완료' : ''}</span></div>`;
+    return `<div class="coit ${st}" data-i="${s.docs.indexOf(d)}"><span>${esc(d.company)}</span><span class="b">${d.spTag === 'SP' ? '샘플 · ' : ''}${esc(d.bagCount || '?')}봉투${d.delivered ? ' · 완료' : ''}</span></div>`;
   }).join('');
+  // 12/17: 업체 줄을 눌러서 바로 선택/취소 (스캔 안 하고) — 다시 누르면 선택 취소
+  $('stopCos').querySelectorAll('.coit').forEach(el => el.addEventListener('click', () => {
+    const d = s.docs[Number(el.dataset.i)]; if(!d) return;
+    if(d.delivered){ toast(`${d.company}는 이미 배송완료예요`); return; }
+    const k = d.documentKey || d.company;
+    if(scanned[k]){ delete scanned[k]; vib(30); renderStop(); toast(`${d.company} 선택 취소`); return; }
+    acceptDoc(d, true);
+  }));
   $('stopGuide').innerHTML = s.guide ? `<b>📍 찾아가는 법</b><br>${esc(s.guide)}` : `<b>📍 찾아가는 법</b><br><span class="muted">아직 안내가 없어요 (배송순서 탭에 적어두면 여기 나와요)</span>`;
   $('stopNote').style.display = s.note ? '' : 'none';
   $('stopNote').innerHTML = s.note ? `⚠️ <b>특이사항</b> ${esc(s.note)}` : '';
