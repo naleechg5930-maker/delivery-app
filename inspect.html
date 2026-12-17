@@ -1283,12 +1283,18 @@ async function refreshPickingStates(){
   try{
     const resp = await fetch(gasWebhookUrl + '?action=getPickingStates');
     const data = await resp.json();
-    if(data.ok && data.map){ pickingStateCache = data.map; hxPut('picking', data.map); } // 12/13
+    if(data.ok && data.map){
+      // 12/17: 이 노트북이 방금(3분 안) 바꾼 피킹 상태는 서버 목록이 아직 옛날 값이어도 유지 (서버 기록은 뒤에서 가는 중)
+      const m = Object.assign({}, data.map), t = Date.now();
+      Object.keys(pickLocalAt).forEach(k => { if(t - pickLocalAt[k] < 180000){ if(pickingStateCache[k]) m[k] = pickingStateCache[k]; } else delete pickLocalAt[k]; });
+      pickingStateCache = m; hxPut('picking', m);
+    } // 12/13
   }catch(err){ console.warn('피킹 단계 목록 동기화 실패(무시):', err); }
 }
 (function(){ const h = hxGet('picking', 3 * 60 * 1000); if(h && h.v) pickingStateCache = h.v; })(); // 12/13
 setTimeout(() => { if(!hxJust('picking')) refreshPickingStates(); }, 5000);
-setInterval(refreshPickingStates, 120000); // 10/15: 1분 → 2분 (서버 혼잡 완화)
+setInterval(refreshPickingStates, 60000); // 10/15: 1분 → 2분 (서버 혼잡 완화) · 12/17: 피킹 스캔을 이 목록으로 바로 판단하니 다시 1분 (서버는 캐시로 가볍게)
+const pickLocalAt = {}; // 12/17: 이 노트북에서 피킹 상태를 바꾼 시각
 // 11/15: 분배(다건 일괄 피킹) 묶음에 들어간 전표 — 다른 검수 화면에서 찍으면 막는다
 let sortLockMap = {};
 (function(){ const h = hxGet('locks', 3 * 60 * 1000); if(h && h.v) sortLockMap = h.v; })(); // 12/13
@@ -1376,74 +1382,81 @@ async function handlePickingStage(raw, key){
   if(cached && cached.state === 'done'){ pendingPickStart = null; return false; } // 3번째 스캔: 바로 검수
   if(pickingScanBusy === key) return true;
   pickingScanBusy = key;
-  showBanner('idle', '전표 확인중...', raw, '피킹 단계를 확인하는 중입니다', '🔎');
-  let res;
-  try{
-    const q = salesQtyFromCache(raw);
-    const resp = await fetchWithTimeout(gasWebhookUrl, {
-      method:'POST',
-      body: JSON.stringify({ type:'pickingScan', documentKey:key, totalQty:q.totalQty, itemCount:q.itemCount }),
-    }, PICK_SCAN_TIMEOUT_MS);
-    res = await resp.json();
-  }catch(err){
-    res = { ok:false, error: err && err.name === 'AbortError' ? '서버 응답 지연' : String(err) };
-  }finally{
-    setTimeout(() => { if(pickingScanBusy === key) pickingScanBusy = ''; }, 800);
-  }
-  const t = new Date().toLocaleTimeString('ko-KR', {hour12:false});
-  if(!res || !res.ok){
-    // 서버가 늦거나 실패하면 멈춰서 기다리지 않고 바로 "다시 찍어주세요"를 띄운다.
-    // 같은 전표가 1분 안에 2번 연속 실패하면(서버가 계속 안 될 때) 작업이 막히지 않도록 그냥 검수로 진행한다.
-    pickingScanBusy = ''; // 실패했으면 바로 다시 찍을 수 있게
-    const now = Date.now();
-    if(pickingFailStreak.key === key && now - pickingFailStreak.at < 60000) pickingFailStreak.count++;
-    else pickingFailStreak = { key, count:1, at:now };
-    pickingFailStreak.at = now;
-    const why = (res && res.error) || '알 수 없는 오류';
-    if(pickingFailStreak.count >= 2){
-      pickingFailStreak = { key:'', count:0, at:0 };
-      addScreenOnlyLog(raw, `피킹 단계 확인 2번 실패(${why}) → 바로 검수로 진행`);
-      pendingPickStart = null;
-      return false;
-    }
-    showBanner('err', '서버 지연', key, `서버가 잠시 바빠요 (${why}) — 2~3초 뒤 전표를 다시 찍어주세요`, '⏳');
-    addScreenOnlyLog(raw, `서버 지연 — 다시 찍어주세요`);
-    playErrSound();
-    focusInput();
-    return true;
-  }
-  pickingFailStreak = { key:'', count:0, at:0 };
-  // 11/24: 서버가 오늘 검수기록을 직접 보고 "이미 처리된 전표"라고 알려준 경우 (이 기기의 목록이 아직 안 바뀌었어도 막힘)
-  if(res.phase === 'processed'){
+  setTimeout(() => { if(pickingScanBusy === key) pickingScanBusy = ''; }, 800);
+  // 12/17: 서버 답을 기다리지 않음 — 노트북에 있는 피킹 상태(2분마다 갱신)로 바로 판단하고, 서버 기록은 뒤에서 보냄.
+  //        서버 답이 노트북 판단과 다르면(다른 노트북이 방금 피킹 시작·이미 검수완료 등) 그때 바로잡음
+  const q = salesQtyFromCache(raw);
+  if(cached && cached.state === 'started'){
+    // 2번째 스캔 = 피킹 완료 → 바로 검수 시작
     pendingPickStart = null;
-    const info = Object.assign({}, res.info || {}, { srv: true }); // srv: 3분 목록 갱신 때 지워지지 않게
-    processedDocMap[key] = info; // 한 번 더 찍으면 "그래도 다시 검수?" 확인창이 뜨게
-    let blocked = true;
-    try{ blocked = blockProcessedDoc(raw, key, info); }catch(e){}
-    return blocked; // 확인창에서 "다시 검수"를 고르면 false → 바로 검수로
+    pickingStateCache[key] = { state:'done', worker: cached.worker || '' }; pickLocalAt[key] = Date.now();
+    autoInspectFromPick = { key, worker: cached.worker || '', dur: '시간 계산 중' };
+    addScreenOnlyLog(raw, `피킹 완료 (${cached.worker || ''}) → 바로 검수 시작`, '피킹');
+    pickScanBg(raw, key, q, 'pickDone');
+    return false;
   }
-  if(res.phase === 'needWorker'){
-    pendingPickStart = { key, raw, at: Date.now() };
-    showPickWorkerOverlay(key);
-    showBanner('pick', '피킹 시작', key, '피킹자 QR을 찍어주세요 (피킹 끝나면 전표를 다시 찍기)', '🛒');
-    addScreenOnlyLog(raw, '피킹 시작 대기 - 피킹자 QR을 찍어주세요', '피킹');
-    playOkSound();
-    speakKorean('피킹 시작. 작업자 큐알을 찍어주세요');
-    focusInput();
-    return true;
+  // 기록 없음 = 1번째 스캔 → 피킹자 QR 기다림
+  pendingPickStart = { key, raw, at: Date.now() };
+  showPickWorkerOverlay(key);
+  showBanner('pick', '피킹 시작', key, '피킹자 QR을 찍어주세요 (피킹 끝나면 전표를 다시 찍기)', '🛒');
+  addScreenOnlyLog(raw, '피킹 시작 대기 - 피킹자 QR을 찍어주세요', '피킹');
+  playOkSound();
+  speakKorean('피킹 시작. 작업자 큐알을 찍어주세요');
+  focusInput();
+  pickScanBg(raw, key, q, 'needWorker');
+  return true;
+}
+// 12/17: 피킹 스캔 서버 기록 (뒤에서) — 실패하면 3번까지 다시, 답이 노트북 판단과 다르면 바로잡기
+async function pickScanBg(raw, key, q, guess){
+  let res = null, why = '';
+  for(let i = 0; i < 3 && !res; i++){
+    if(i) await new Promise(r => setTimeout(r, 2000));
+    try{
+      const resp = await fetchWithTimeout(gasWebhookUrl, { method:'POST',
+        body: JSON.stringify({ type:'pickingScan', documentKey:key, totalQty:q.totalQty, itemCount:q.itemCount }) }, 12000);
+      const d = await resp.json();
+      if(d && d.ok) res = d; else why = (d && d.error) || '서버 오류';
+    }catch(err){ why = err && err.name === 'AbortError' ? '서버 응답 지연' : '인터넷 연결 오류'; }
+  }
+  const isCur = () => canonicalDocKeyJS(currentDocumentKey) === key;
+  const untouched = () => !items.some(it => it.scannedQty > 0) && !boxScanEvents.length;
+  if(!res){
+    if(guess === 'pickDone'){ showBanner('warn', '피킹 완료 기록 실패', key, `${why} — 검수는 그대로 하세요 (피킹 시간만 안 남아요)`, '⚠️'); addScreenOnlyLog(raw, `피킹 완료 서버 기록 실패: ${why}`); }
+    return;
+  }
+  if(res.phase === 'processed'){
+    // 다른 노트북에서 이미 검수완료된 전표 → 막기
+    const info = Object.assign({}, res.info || {}, { srv: true });
+    processedDocMap[key] = info;
+    if(pendingPickStart && pendingPickStart.key === key){ pendingPickStart = null; hidePickWorkerOverlay(); }
+    if(isCur() && untouched()){ try{ loadItems([]); }catch(e){} currentDocumentKey = ''; try{ document.getElementById('companyNameInput').value = ''; }catch(e){} }
+    if(!isInspectionInProgress() || isCur()){ try{ blockProcessedDoc(raw, key, info); }catch(e){} }
+    return;
   }
   if(res.phase === 'pickDone'){
-    pendingPickStart = null;
     pickingStateCache[key] = { state:'done', worker: res.worker || '' };
     const dur = res.unmeasured ? '시간 미측정' : formatMsShort(res.seconds * 1000);
-    addScreenOnlyLog(raw, `피킹 완료 (${res.worker || ''} ${dur}) → 바로 검수 시작`, '피킹');
-    autoInspectFromPick = { key, worker: res.worker || '', dur };
-    return false; // 10/21: 전표를 한 번 더 찍지 않고 바로 품목을 불러와서 검수 시작
+    if(guess === 'pickDone'){ addScreenOnlyLog(raw, `피킹 시간 기록 (${res.worker || ''} ${dur})`, '피킹'); return; }
+    // 노트북은 "피킹 시작"으로 봤는데 서버엔 다른 노트북이 방금 시작한 기록이 있었음 → 그 피킹을 완료로 보고 검수로
+    if(pendingPickStart && pendingPickStart.key === key){ pendingPickStart = null; hidePickWorkerOverlay(); }
+    if(!isInspectionInProgress() || isCur()){
+      addScreenOnlyLog(raw, `다른 노트북에서 시작한 피킹이었어요 → 피킹 완료 (${res.worker || ''} ${dur}) · 바로 검수`, '피킹');
+      autoInspectFromPick = { key, worker: res.worker || '', dur };
+      processDocumentLookup(raw);
+    }
+    return;
   }
-  // inspect
-  pendingPickStart = null;
-  pickingStateCache[key] = { state:'done', worker: res.worker || '' };
-  return false;
+  if(res.phase === 'inspect'){
+    pickingStateCache[key] = { state:'done', worker: res.worker || '' };
+    if(guess === 'needWorker' && pendingPickStart && pendingPickStart.key === key){
+      // 이미 피킹이 끝난 전표였음 → 피킹자 QR 기다리지 말고 바로 검수
+      pendingPickStart = null; hidePickWorkerOverlay();
+      if(!isInspectionInProgress()){ addScreenOnlyLog(raw, '이미 피킹 끝난 전표 → 바로 검수', '피킹'); processDocumentLookup(raw); }
+    }
+    return;
+  }
+  // needWorker인데 노트북은 피킹 완료로 봄 (피킹 시작 기록이 서버에 없었음) → 검수는 그대로, 기록만 남김
+  if(res.phase === 'needWorker' && guess === 'pickDone') addScreenOnlyLog(raw, '서버에 피킹 시작 기록이 없어서 피킹 시간은 안 남아요 (검수는 그대로)', '피킹');
 }
 let pickOverlayTimer = null;
 function showPickWorkerOverlay(key){
@@ -1508,7 +1521,7 @@ function consumePendingPickStart(workerName, workerCode){
   const p = pendingPickStart;
   pendingPickStart = null;
   hidePickWorkerOverlay();
-  pickingStateCache[p.key] = { state:'started', worker: workerName };
+  pickingStateCache[p.key] = { state:'started', worker: workerName }; pickLocalAt[p.key] = Date.now();
   const t = new Date().toLocaleTimeString('ko-KR', {hour12:false});
   showBanner('pick', '피킹 시작', p.key, `${workerName} — 피킹 끝나면 전표를 다시 찍어주세요`, '🛒');
   addLog(t, 'WK:' + workerCode, true, `피킹 시작 (${workerName}) ${p.key}`);
@@ -4275,12 +4288,27 @@ function samplePaidIn(canon){
   });
   return { found, flag };
 }
-async function isSamplePaidDoc(canon){
+// 12/17: 저장본에 없는 새 전표 — 판매현황 전체(약 3초)를 기다리지 않고 서버에 이 전표 하나만 물어봄(샘플결제 여부도 같이 옴).
+//        받은 답은 바로 아래 품목 불러오기에서 그대로 씀(같은 요청 두 번 안 함) · 판매현황 저장본은 뒤에서 새로 받음
+let lookupPrefetch = null; // { raw, data, at }
+async function lookupOnServer(raw){
+  try{
+    const res = await fetchWithTimeout(gasWebhookUrl + '?lookup=' + encodeURIComponent(raw), {}, 8000);
+    return await res.json();
+  }catch(err){
+    return { ok:false, error: err && err.name === 'AbortError' ? '서버 응답 지연 — 2~3초 뒤 다시 찍어주세요' : String(err) };
+  }
+}
+async function isSamplePaidDoc(canon, raw){
   try{
     if(!salesCache) await refreshSalesCache();
-    let r = samplePaidIn(canon);
-    if(!r.found){ await refreshSalesCache(); r = samplePaidIn(canon); }
-    return r.flag;
+    const r = samplePaidIn(canon);
+    if(r.found) return r.flag;
+    if(!raw) return false;
+    try{ refreshSalesCacheInBackground(); }catch(e){}
+    const d = await lookupOnServer(raw);
+    if(d && d.ok){ lookupPrefetch = { raw, data: d, at: Date.now() }; return !!d.samplePaid; }
+    return false;
   }catch(e){ return false; }
 }
 
@@ -4293,7 +4321,7 @@ async function processDocumentLookup(raw){
   // 이미 검수완료된 전표면 불러오지 않는다 (지금 하던 작업도 그대로 유지됨)
   const scannedDocKey = docKeyFromScan(raw);
   // 12/10: 비고에 샘플결제가 있는 전표는 아예 안 읽음 (피킹 시작·검수 모두 안 됨, 지금 하던 작업은 그대로)
-  if(scannedDocKey && !sortReplaying && await isSamplePaidDoc(scannedDocKey)){
+  if(scannedDocKey && !sortReplaying && await isSamplePaidDoc(scannedDocKey, raw)){
     showBanner('err', '샘플결제 전표', raw, '비고에 샘플결제가 있는 전표라 피킹·검수하지 않아요', '🚫');
     try{ addScreenOnlyLog(raw, '샘플결제 전표라 불러오지 않음', '🚫'); }catch(e){}
     try{ playErrSound(); speakKorean('샘플결제 전표예요'); }catch(e){}
@@ -4375,12 +4403,8 @@ async function processDocumentLookup(raw){
     // 3) 저장본에 없으면(방금 새로 붙여넣은 전표 등) 판매현황 전체를 다시 받지 않고,
     //    서버에 이 전표 하나만 바로 물어본다 (요청 1번으로 끝)
     if(!data){
-      try{
-        const res = await fetchWithTimeout(gasWebhookUrl + '?lookup=' + encodeURIComponent(raw), {}, 8000);
-        data = await res.json();
-      }catch(err){
-        data = { ok:false, error: err && err.name === 'AbortError' ? '서버 응답 지연 — 2~3초 뒤 다시 찍어주세요' : String(err) };
-      }
+      const pf = lookupPrefetch; lookupPrefetch = null;
+      data = (pf && pf.raw === raw && Date.now() - pf.at < 60000) ? pf.data : await lookupOnServer(raw); // 12/17: 방금 받은 답이 있으면 그대로
       fromCache = false;
     }
 
@@ -10431,8 +10455,8 @@ const videoRec = (function(){
   const jm = document.createElement('div'); jm.id = 'coJoin';
   jm.innerHTML = `<div class="box"><div style="font-size:40px">👥</div><div style="font-size:20px;font-weight:900;margin:6px 0" id="coJoinTitle"></div>
     <div style="font-size:14px;color:#475569;margin-bottom:12px" id="coJoinSub"></div>
-    <button class="b" id="coJoinYes" style="background:#4F46E5;color:#fff">👥 같이 하기</button><button class="b" id="coJoinNo" style="background:#F1F5F9;border:1px solid #CBD5E1">취소</button>
-    <div style="font-size:12.5px;color:#64748B;margin-top:8px">같이 하면 두 노트북 수량이 합쳐져요 · 각자 다른 품목·구역을 찍으세요<br>같이 하기 후 <b>내 이름 QR</b>을 찍어주세요</div></div>`;
+    <button class="b" id="coHere" style="background:#0E7490;color:#fff;outline:3px solid #67E8F9">📍 여기서 하기</button><button class="b" id="coJoinYes" style="background:#4F46E5;color:#fff">👥 같이 하기</button><button class="b" id="coJoinNo" style="background:#F1F5F9;border:1px solid #CBD5E1">취소</button>
+    <div style="font-size:12.5px;color:#64748B;margin-top:8px;line-height:1.55"><b>📍 여기서 하기</b> = 다른 노트북 검수는 끝내고, 이 노트북에서 <b>처음부터</b> 다시 찍어요 (그쪽에서 찍은 수량은 기록 안 됨)<br><b>👥 같이 하기</b> = 두 노트북이 동시에 나눠 찍을 때만 · 각자 다른 품목·구역 · 같이 하기 후 <b>내 이름 QR</b></div></div>`;
   document.body.appendChild(jm);
   const dm = document.createElement('div'); dm.id = 'coDone';
   dm.innerHTML = `<div class="box"><div style="font-size:42px" id="coDoneIcon">✅</div><div style="font-size:21px;font-weight:900;margin:6px 0" id="coDoneTitle"></div><div style="font-size:14px;color:#334155" id="coDoneSub"></div>
@@ -10494,7 +10518,9 @@ const videoRec = (function(){
     joinAsk = { key, v };
     const anyScanned = items.some(it => it.scannedQty > 0);
     $('coJoinTitle').innerHTML = `이 전표는 지금<br><span style="color:#B45309">${escapeHtml(v.hostWorker || '다른 노트북')}</span>님이 검수 중이에요`;
-    $('coJoinSub').innerHTML = `${escapeHtml(document.getElementById('companyNameInput').value || '')} · ${v.need || ''}개 중 <b>${v.total || 0}개</b> 찍음` + (anyScanned ? '<br><b style="color:#DC2626">이 노트북에서 찍은 수량은 같이 하기 하면 0부터 다시 시작해요</b>' : '');
+    const agoMin = v.lastScanAt && v.now ? Math.max(0, Math.round((v.now - v.lastScanAt) / 60000)) : null; // 12/17
+    const agoTxt = agoMin == null ? '' : ` · <span style="display:inline-block;background:#FEF3C7;color:#92400E;border-radius:999px;padding:1px 9px;font-weight:800">마지막 스캔 ${agoMin < 1 ? '방금' : agoMin + '분 전'}</span>`;
+    $('coJoinSub').innerHTML = `${escapeHtml(document.getElementById('companyNameInput').value || '')} · ${v.need || ''}개 중 <b>${v.total || 0}개</b> 찍음${agoTxt}` + (anyScanned ? '<br><b style="color:#DC2626">이 노트북에서 찍은 수량은 같이 하기 하면 0부터 다시 시작해요</b>' : '');
     jm.style.display = 'flex';
     try{ playErrSound(); speakKorean('다른 노트북에서 검수 중이에요'); }catch(e){}
   }
@@ -10520,6 +10546,36 @@ const videoRec = (function(){
     }catch(e){ alert('같이 하기 실패 — 인터넷 연결을 확인하고 다시 찍어주세요'); clearDoc(); }
     finally{ $('coJoinYes').disabled = false; joinAsk = null; jm.style.display = 'none'; try{ focusInput(); }catch(e){} }
   };
+  // 12/17: 📍 여기서 하기 — 다른 노트북 검수는 끝내고 이 노트북이 처음부터 (그쪽 화면은 다음 연결 때 비워짐)
+  $('coHere').onclick = async () => {
+    const a = joinAsk; if(!a) return;
+    $('coHere').disabled = true;
+    try{
+      const v = await post({ op: 'takeover', documentKey: a.key, worker: currentWorker, items: items.map(it => ({ c: it.code, q: it.orderQty })) });
+      if(!v || !v.ok){ alert(v && v.closed ? '그 사이 다른 노트북에서 검수가 끝났어요' : '여기서 하기에 실패했어요 — 다시 찍어주세요'); clearDoc(); return; }
+      if(!co || ck(co.key) !== ck(a.key)) return;
+      co.role = 'host'; co.status = 'active'; co.joinedAt = nowMs(); co.feedIdx = scanLogBuffer.length; co.starting = false;
+      applyView(v);
+      showBanner('ok', '📍 여기서 검수해요', a.key, `${a.v.hostWorker ? a.v.hostWorker + '님 노트북' : '다른 노트북'} 검수는 끝냈어요 — 이 노트북에서 처음부터 찍으세요`, '📍');
+      try{ playOkSound(); speakKorean('여기서 검수 시작'); }catch(e){}
+      try{ addScreenOnlyLog(a.key, `📍 여기서 하기 — ${a.v.hostWorker || '다른 노트북'} 검수(${a.v.total || 0}개 찍음)는 무시하고 여기서 새로 시작`, '📍'); }catch(e){}
+      schedule(true);
+    }catch(e){ alert('여기서 하기 실패 — 인터넷 연결을 확인하고 다시 찍어주세요'); clearDoc(); }
+    finally{ $('coHere').disabled = false; joinAsk = null; jm.style.display = 'none'; try{ focusInput(); }catch(e){} }
+  };
+  // 원래 노트북: 다른 노트북이 [여기서 하기]를 누름 → 화면 비우고 알려줌
+  function onMovedAway(v){
+    const key = co ? co.key : currentDocumentKey;
+    try{ if(typeof videoRec !== 'undefined' && videoRec.stop) videoRec.stop('다른 노트북으로 옮겨짐'); }catch(e){}
+    clearDoc();
+    $('coDoneIcon').textContent = '📍';
+    $('coDoneTitle').textContent = '이 전표는 다른 노트북으로 옮겨졌어요';
+    $('coDoneSub').innerHTML = `${escapeHtml(key || '')} — ${v.movedWorker ? escapeHtml(v.movedWorker) + '님이 ' : ''}다른 노트북에서 [여기서 하기]를 눌렀어요<br>이 노트북에서 찍은 수량은 기록되지 않아요 · 다음 전표를 찍으세요`;
+    dm.style.display = 'flex';
+    showBanner('err', '다른 노트북으로 옮겨진 전표', key || '', '화면을 비웠어요 — 다음 전표를 찍으세요', '📍');
+    try{ addScreenOnlyLog(key || '', '다른 노트북에서 [여기서 하기] → 이 노트북 검수 끝냄 (화면 비움)', '📍'); }catch(e){}
+    try{ playErrSound(); speakKorean('다른 노트북으로 옮겨졌어요'); }catch(e){}
+  }
   $('coJoinNo').onclick = () => { joinAsk = null; jm.style.display = 'none'; clearDoc(); showBanner('idle', '불러오지 않았어요', '', '다른 노트북에서 검수 중인 전표예요', '✋'); try{ focusInput(); }catch(e){} };
 
   function clearDoc(){
@@ -10558,6 +10614,7 @@ const videoRec = (function(){
     co.busy = false;
     if(v && (v.ok || v.notMember || v.gone)){
       co.lastOk = nowMs(); if(co.offline){ co.offline = false; showBanner('ok', '📡 다시 연결됐어요', co.key, '같이 검수 이어서 해요', '👥'); }
+      if(v.moved){ onMovedAway(v); return v; } // 12/17
       if(v.gone || v.notMember){ stopCo(); return v; }
       if(body.seq) co.sentSeqLen = seqLen; if(body.box) co.sentBoxLen = boxLen; co.feedIdx = feedTo; co.sentMine = mineSig;
       applyView(v, mine);
