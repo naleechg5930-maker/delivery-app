@@ -5347,7 +5347,17 @@ function printTestLabel(){
 // 캐파시티 정보가 없으면 예전처럼 단일 라벨 한 장만 인쇄한다.
 // 크롬을 --kiosk-printing 옵션으로 실행 + XPrinter를 기본 프린터로 지정해두면
 // 확인창 없이 바로 인쇄되고, 그렇지 않으면 브라우저 인쇄 미리보기가 뜬다.
+// 12/17: 택배로 나가는 업체 — 검수완료 라벨(봉투 라벨) 안 뽑음 (인쇄대기열에도 안 올림 → 배송앱 목록에도 안 나옴)
+const NO_LABEL_COMPANIES = ['오디샵'];
+function isNoLabelCompany(name){
+  const k = normalizeCompanyKey(String(name || '').replace(/\s*[\(（][^\)）]*[\)）]\s*$/, ''));
+  return !!k && NO_LABEL_COMPANIES.some(c => normalizeCompanyKey(c) === k);
+}
 function printCompletionLabel(companyName){
+  if(isNoLabelCompany(companyName)){
+    try{ addLog(new Date().toLocaleTimeString('ko-KR', {hour12:false}), '라벨', true, `${companyName} — 택배 업체라 라벨 안 뽑음`); }catch(e){}
+    return;
+  }
   const zoneValue = (document.getElementById('deliveryZoneInput').value || '').trim();
   const container = document.getElementById('printLabelArea');
 

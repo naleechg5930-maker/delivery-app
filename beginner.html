@@ -423,7 +423,8 @@ function buildStops(){
     let key, st;
     if(r){
       key = 'R' + r.no;
-      st = map[key] || (map[key] = { key, no: r.no, routed: true, zone: zoneShort(r.zone || d.zone), place: r.place, guide: r.guide, note: r.note,
+      st = map[key] || (map[key] = { key, no: r.no, routed: true, zone: zoneShort(d.zone || r.zone), // 12/17: 구역은 오늘 라벨(검수 때 찍힌 배송구역) 먼저 — 배송순서 탭 구역은 예전 값일 수 있음
+        place: r.place, guide: r.guide, note: r.note,
         phone: r.phone, photos: [r.photo1, r.photo2].filter(Boolean), lat: r.lat, lng: r.lng, docs: [] });
       if(!st.lat && r.lat){ st.lat = r.lat; st.lng = r.lng; }
     } else {
