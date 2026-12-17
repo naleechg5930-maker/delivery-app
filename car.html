@@ -53,7 +53,7 @@ const API_URL = 'https://script.google.com/macros/s/AKfycbzHrUJn0xv9uT5dhjHCzd58
 
 const params = new URLSearchParams(location.search);
 const auth = { carId: params.get('v'), key: params.get('k') };
-const SHOTS = { '일일': ['앞 왼쪽','앞 오른쪽','뒤 왼쪽','뒤 오른쪽','계기판'],
+const SHOTS = { '일일': ['계기판'], // 12/17: 일간은 계기판만
                 '주간': ['앞 왼쪽','앞 오른쪽','뒤 왼쪽','뒤 오른쪽','계기판','실내','타이어','트렁크·적재함'] };
 const CHECKS = ['타이어','전조등·후미등','경고등','차 안 정리'];
 let info, state, picking = null;
