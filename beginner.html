@@ -405,7 +405,17 @@ function post(payload){
 
 /* ===================== 장소(정류장) 만들기 ===================== */
 // 배송순서 탭: 같은 순서 번호 = 같은 장소. 오늘 출고 전표를 업체명으로 연결한다.
+// 12/20: 오늘 검수 라벨 구역이 '매장'이면 배송순서 탭의 매장 자리(장소 이름이 '매장(...'으로 시작, B2층 N39호)로 보냄
+//        (예: 엘리시아 — 배송순서 탭엔 디오트 출구 앞으로 되어 있어도 라벨이 매장이면 매장으로)
+const isStoreZone = z => /매장/.test(String(z || ''));
+function storeRowFor(doc){
+  const k = ckey(doc.company);
+  const store = data.route.filter(r => /^\s*매장/.test(String(r.place || '')));
+  if(!store.length) return null;
+  return store.find(r => ckey(r.company) === k) || store.slice().sort((a, b) => a.no - b.no)[0];
+}
 function routeFor(doc){
+  if(doc && isStoreZone(doc.zone)){ const sr = storeRowFor(doc); if(sr) return sr; }
   const k = ckey(doc.company);
   let rows = data.route.filter(r => ckey(r.company) === k);
   if(!rows.length) rows = data.route.filter(r => { const rk = ckey(r.company); return rk && k && (rk.includes(k) || k.includes(rk)); });
@@ -424,7 +434,7 @@ function buildStops(){
     let key, st;
     if(r){
       key = 'R' + r.no;
-      st = map[key] || (map[key] = { key, no: r.no, routed: true, zone: zoneShort(d.zone || r.zone), // 12/17: 구역은 오늘 라벨(검수 때 찍힌 배송구역) 먼저 — 배송순서 탭 구역은 예전 값일 수 있음
+      st = map[key] || (map[key] = { key, no: r.no, routed: true, zone: zoneShort((isStoreZone(d.zone) ? r.zone : d.zone) || r.zone), // 12/20: 매장 라벨은 매장 자리의 구역(C2)으로 · 12/17: 구역은 오늘 라벨(검수 때 찍힌 배송구역) 먼저 — 배송순서 탭 구역은 예전 값일 수 있음
         place: r.place, guide: r.guide, note: r.note,
         phone: r.phone, photos: [r.photo1, r.photo2].filter(Boolean), lat: r.lat, lng: r.lng, docs: [] });
       if(!st.lat && r.lat){ st.lat = r.lat; st.lng = r.lng; }
