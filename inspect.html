@@ -530,10 +530,11 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   </div>
 </div>
 
-<div id="remainingWorkBar" style="display:none; background:#FEF3C7; color:#92400E; border-radius:8px; padding:10px 14px; margin:8px 0; font-size:13px; align-items:center; justify-content:space-between; gap:10px;">
+<div id="remainingWorkBar" title="눌러서 미처리 전표 목록 보기/닫기" style="display:none; cursor:pointer; background:#FEF3C7; color:#92400E; border-radius:8px; padding:10px 14px; margin:8px 0; font-size:13px; align-items:center; justify-content:space-between; gap:10px;">
   <span id="remainingWorkText">⚠️ 미처리 현황 불러오는 중...</span>
   <span id="remainingWorkUpdatedAt" style="color:#B45309; white-space:nowrap;"></span>
 </div>
+<div id="remainingWorkList" style="display:none; flex-shrink:0; background:#FFFBEB; border:1px solid #FDE68A; border-radius:8px; margin:-4px 0 8px; padding:6px 10px; max-height:260px; overflow-y:auto; font-size:13px; color:#78350F;"></div>
 
 <div class="order-info" id="orderInfo">주문서를 업로드하면 회사명/기간이 표시됩니다. (현재는 업로드된 파일의 데이터로 시작합니다)</div>
 <div id="workerReminderBanner" style="display:none; position:fixed; inset:0; z-index:9999; background:#DC2626; color:#fff; align-items:center; justify-content:center; text-align:center; padding:24px; font-size:56px; font-weight:900; animation:workerReminderBlink 1s infinite; pointer-events:none;">
@@ -6550,18 +6551,29 @@ async function refreshRemainingWorkStatus(){
       return;
     }
     const chosenEstimate = (data.timeEstimates && data.timeEstimates[1]) ? data.timeEstimates[1].value : '';
+    // 12/21: 분석 시트에 '미처리 건수'·'남은 PCS' 줄이 없을 때도 전표 목록으로 직접 계산해서 보여줌
+    const ul = Array.isArray(data.unprocessedList) ? data.unprocessedList : [];
+    const pcs = ul.reduce((a, r) => a + (parseFloat(String(r.qty).replace(/,/g, '')) || 0), 0);
+    const cntLabel = data.unprocessedCountLabel || (ul.length ? `미처리 ${ul.length}건` : '미처리 0건');
+    const pcsLabel = data.remainingPcsLabel || `남은 ${pcs.toLocaleString()}개`;
     document.getElementById('remainingWorkText').textContent =
-      `⚠️ ${data.unprocessedCountLabel || ''} · ${data.remainingPcsLabel || ''}` +
-      (chosenEstimate ? ` · 예상 ${chosenEstimate}` : '');
+      `⚠️ ${cntLabel} · ${pcsLabel}` + (chosenEstimate ? ` · 예상 ${chosenEstimate}` : '') + (ul.length ? '  ▾ 목록' : '');
+    // 갱신시각이 시간만 있는 칸이면 'Sat Dec 30 1899 16:52:23 …'처럼 와서 → 시:분만
+    let up = String(data.updatedAt || '');
+    const tm = up.match(/\b(\d{1,2}):(\d{2})(?::\d{2})?\b/); if(/1899|GMT/.test(up) && tm) up = `${tm[1]}:${tm[2]}`;
     document.getElementById('remainingWorkUpdatedAt').textContent =
-      data.updatedAt ? `${data.updatedAt} 기준 (5분마다 자동갱신)` : '';
+      up ? `${up} 기준 (5분마다 자동갱신)` : '';
+    const box = document.getElementById('remainingWorkList');
+    box.innerHTML = ul.length ? ul.map(r => `<div style="display:flex;gap:8px;padding:3px 0;border-bottom:1px dashed #FDE68A"><span style="flex:0 0 120px;font-variant-numeric:tabular-nums">${escapeHtml(String(r.documentKey || ''))}</span><span style="flex:1;font-weight:700">${escapeHtml(String(r.company || ''))}</span><span style="flex:0 0 auto;font-weight:800">${escapeHtml(String(r.qty == null ? '' : r.qty))}개</span></div>`).join('') : '<div>미처리 전표가 없어요</div>';
     bar.style.display = 'flex';
   }catch(err){
     console.warn('미처리 현황 조회 실패(무시):', err);
     bar.style.display = 'none';
   }
 }
-refreshRemainingWorkStatus();
+// 12/21: 연동 주소는 저장소에서 늦게 읽혀서 처음 호출이 그냥 지나갔음 → 주소가 생기면 바로 한 번 더
+(function waitGas(n){ if(gasWebhookUrl) refreshRemainingWorkStatus(); else if(n < 40) setTimeout(() => waitGas(n + 1), 500); })(0);
+document.getElementById('remainingWorkBar').addEventListener('click', () => { const b = document.getElementById('remainingWorkList'); b.style.display = b.style.display === 'none' ? '' : 'none'; });
 setInterval(refreshRemainingWorkStatus, 180000); // 3분마다 - 서버 부하를 줄이기 위해 1분에서 늘림 (계산은 저쪽에서 5분마다만 함)
 </script>
 
