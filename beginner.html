@@ -67,6 +67,11 @@
   .coit .b{ margin-left:auto; font-size:13px; color:var(--sub); font-weight:700; white-space:nowrap; }
   .coit.scanned{ border-color:var(--ok); background:#F0FDF4; } .coit.scanned::before{ content:'✅'; }
   .coit{ cursor:pointer; -webkit-tap-highlight-color:transparent; user-select:none; } .coit:active{ transform:scale(.99); }
+  /* 12/21: 보낼 함 — 인터넷이 끊겨도 휴대폰에 저장했다가 자동으로 다시 보냄 */
+  #outbar{ position:sticky; top:0; z-index:70; background:#163A78; color:#fff; font-size:14px; font-weight:800; padding:9px 12px; display:flex; gap:8px; align-items:center; justify-content:space-between; }
+  #outbar.hidden{ display:none; } #outbar.ok{ background:#15803D; } #outbar.bad{ background:#B4530A; }
+  #outbar button{ flex:0 0 auto; border:1.5px solid #fff; background:transparent; color:#fff; border-radius:8px; padding:5px 10px; font:inherit; font-size:13px; }
+  #outbar button.hidden{ display:none; }
   /* 12/21: 같이 놓기 (다른 자리 업체를 지금 자리에 같이) */
   .tsec{ display:flex; align-items:center; gap:6px; font-size:13px; font-weight:900; color:#0E7490; margin:8px 0 0; }
   .tsec .x{ margin-left:auto; flex:0 0 auto; white-space:nowrap; color:#B91C1C; font-size:12.5px; border:1px solid #FCA5A5; border-radius:8px; padding:2px 9px; background:#FEF2F2; cursor:pointer; }
@@ -149,6 +154,7 @@
 </style>
 </head>
 <body>
+<div id="outbar" class="hidden"><span id="outText"></span><button id="outRetry" class="hidden">다시 보내기</button></div>
 <div id="app">
   <div class="topbar">
     <div class="row1"><span class="ic" id="homeBtn">🏠</span><span class="t" id="topTitle">🚚 배송앱(초보자용)</span><span class="ic" id="settingsBtn">⚙️</span></div>
@@ -426,6 +432,67 @@ function showDataInfo(){
 function post(payload){
   return fetchJson(gasUrl, { method: 'POST', body: JSON.stringify(payload) }, 90000);
 }
+/* ===================== 12/21: 보낼 함 (IndexedDB) =====================
+   배송 사진·기록은 휴대폰에 먼저 저장 → 뒤에서 보냄. 인터넷이 끊기면 연결될 때 자동으로 다시 (다시 스캔할 필요 없음)
+   같은 건을 두 번 보내도 서버가 cid로 한 번만 처리 */
+const newCid = () => Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+function outDb(){ return new Promise((res, rej) => { const r = indexedDB.open('bgnOutbox', 1); r.onupgradeneeded = () => r.result.createObjectStore('q', { keyPath: 'id' }); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
+async function outTx(mode, fn){ const db = await outDb(); return new Promise((res, rej) => { const tx = db.transaction('q', mode); const o = fn(tx.objectStore('q')); tx.oncomplete = () => res(o && o.result !== undefined ? o.result : undefined); tx.onerror = () => rej(tx.error); }); }
+const outPut = it => outTx('readwrite', st => st.put(it));
+const outAll = () => outTx('readonly', st => st.getAll());
+const outDel = id => outTx('readwrite', st => st.delete(id));
+let outSending = false, outOkTimer = null;
+async function enqueue(payload, label, kind){
+  payload = Object.assign({}, payload, { cid: newCid() });
+  const it = { id: payload.cid, payload, label: label || '', kind: kind || 'delivery', at: Date.now(), tries: 0 };
+  try{ await outPut(it); }
+  catch(e){ // 저장이 안 되는 기기면 예전처럼 바로 보냄
+    return post(payload).then(r => { if(!r || !r.ok) throw new Error((r && r.error) || '응답 오류'); return r; });
+  }
+  kickOut();
+}
+function outBar(text, cls, retry){
+  $('outbar').className = cls || ''; $('outText').textContent = text;
+  $('outRetry').classList.toggle('hidden', !retry);
+}
+async function showOut(justSent){
+  let list = []; try{ list = await outAll(); }catch(e){ return; }
+  const dl = list.filter(x => x.kind === 'delivery');
+  const failed = dl.filter(x => x.failed), waiting = dl.filter(x => !x.failed);
+  clearTimeout(outOkTimer);
+  if(waiting.length) outBar(navigator.onLine === false ? `📴 인터넷 끊김 — 배송 ${waiting.length}건 저장됨 · 연결되면 자동으로 보내요` : `📤 배송 ${waiting.length}건 보내는 중… (다시 찍지 않아도 돼요)`, '');
+  else if(failed.length) outBar(`⚠ 못 보낸 배송 ${failed.length}건 (${failed.map(x => x.label).join(', ').slice(0, 40)}) — ${failed[0].error || ''}`, 'bad', true);
+  else if(justSent){ outBar('✅ 배송 전송 완료', 'ok'); outOkTimer = setTimeout(() => showOut(), 4000); }
+  else $('outbar').className = 'hidden';
+}
+async function sendOut(){
+  if(outSending || !gasUrl) return; outSending = true;
+  let sent = 0;
+  try{
+    const list = (await outAll()).sort((a, b) => a.at - b.at);
+    for(const it of list){
+      if(it.failed) continue;
+      try{
+        const r = await post(it.payload);
+        if(r && r.ok){ await outDel(it.id); if(it.kind === 'delivery') sent++; }
+        else if(r && r.busy){ /* 앞에서 보낸 같은 건을 서버가 처리 중 → 다음에 다시 */ }
+        else {
+          it.tries = (it.tries || 0) + 1; it.error = (r && r.error) || '서버 오류';
+          if(it.tries >= 3){ it.failed = true; if(it.kind === 'delivery') alert('⚠️ 배송(' + it.label + ') 전송이 계속 실패해요: ' + it.error + '\n위쪽 [다시 보내기]를 누르거나, 이 화면을 캡처해서 알려주세요.'); }
+          await outPut(it);
+        }
+      }catch(e){ /* 인터넷 끊김·응답 늦음: 그대로 두고 다음에 다시 */ }
+    }
+  } finally { outSending = false; }
+  showOut(sent > 0);
+}
+function kickOut(){ showOut(); sendOut(); }
+$('outRetry').addEventListener('click', async () => { for(const it of await outAll()){ if(it.failed){ it.failed = false; it.tries = 0; it.error = ''; await outPut(it); } } kickOut(); });
+window.addEventListener('online', kickOut);
+window.addEventListener('offline', () => showOut());
+document.addEventListener('visibilitychange', () => { if(document.visibilityState === 'visible') kickOut(); });
+setInterval(() => { outAll().then(l => { if(l.some(x => !x.failed)) sendOut(); }).catch(() => {}); }, 20000);
+setTimeout(kickOut, 1500); // 앱을 열 때: 지난번에 못 보낸 게 있으면 자동으로
 
 /* ===================== 장소(정류장) 만들기 ===================== */
 // 배송순서 탭: 같은 순서 번호 = 같은 장소. 오늘 출고 전표를 업체명으로 연결한다.
@@ -1201,17 +1268,17 @@ $('sendBtn').addEventListener('click', async () => {
   if(!s.done){ /* 같은 장소에 아직 안 찍은 업체가 남음 → 이 장소를 계속 */ }
   together = s.done ? [] : together.filter(k => { const x = stops.find(y => y.key === k); return x && !x.done; }); // 지금 자리가 끝나면 같이 놓기도 끝 · 아니면 다 끝난 자리만 뺌
   scanned = {};
-  post(payload).then(r => {
-    if(!r || !r.ok){ alert('⚠️ 방금 배송(' + got.map(d => d.company).join(', ') + ') 전송이 실패했을 수 있어요: ' + (r && r.error) + '\n이 화면을 캡처해서 알려주세요.'); got.forEach(d => { d.delivered = ''; d._local = false; }); buildStops(); saveData(); }
-  }).catch(err => { alert('⚠️ 전송 실패(인터넷 확인): ' + err.message + '\n' + got.map(d => d.company).join(', ') + ' — 다시 스캔해서 보내주세요.'); got.forEach(d => { d.delivered = ''; d._local = false; }); buildStops(); saveData(); });
-  got.forEach(d => post({ type: 'beginnerLog', driver, company: d.company, zone: d.zone, documentKey: d.documentKey, plannedNo, actualNo: doneCountSession, outOfOrder: wasOut, distanceM: dist, memo: memoOf.get(d) || '' }).catch(() => {}));
+  // 12/21: 보낼 함에 먼저 저장 → 뒤에서 보냄 (인터넷이 끊겨도 다시 찍을 필요 없음)
+  const lbl = got.map(d => d.company).join(', ');
+  Promise.resolve(enqueue(payload, lbl, 'delivery')).catch(err => { alert('⚠️ 전송 실패(인터넷 확인): ' + err.message + '\n' + lbl + ' — 다시 스캔해서 보내주세요.'); got.forEach(d => { d.delivered = ''; d._local = false; }); buildStops(); saveData(); });
+  got.forEach(d => Promise.resolve(enqueue({ type: 'beginnerLog', driver, company: d.company, zone: d.zone, documentKey: d.documentKey, plannedNo, actualNo: doneCountSession, outOfOrder: wasOut, distanceM: dist, memo: memoOf.get(d) || '' }, d.company, 'log')).catch(() => {}));
   const prevLetter = s.letter;
   if(s.done) curKey = pickNextKey();
   saveState(); sendProgress();
   const nxt = curStop();
   const zoneDone = s.done && !selStops().some(x => x.letter === prevLetter && !x.done);
   showDone(zoneDone ? '🎉' : '✅', zoneDone ? `${prevLetter} 구역 다 끝났어요` : '배송완료 · 사진 전송 중',
-    `${got.map(d => d.company).join(', ')} · ${nowT}${got.length > 1 ? ' (한 장으로 같이)' : ''} — 거래처 카톡 사진은 자동 발송돼요`, nxt && nxt.key !== s.key ? nxt : (s.done ? null : s));
+    `${got.map(d => d.company).join(', ')} · ${nowT}${got.length > 1 ? ' (한 장으로 같이)' : ''} — 휴대폰에 저장했고 뒤에서 보내요 (인터넷이 끊겨도 자동으로 다시) · 거래처 카톡 사진은 자동 발송돼요`, nxt && nxt.key !== s.key ? nxt : (s.done ? null : s));
 });
 function showDone(icon, msg, sub, nxt){
   $('doneIcon').textContent = icon; $('doneMsg').textContent = msg; $('doneSub').textContent = sub || '';
