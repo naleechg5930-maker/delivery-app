@@ -25,6 +25,11 @@ button:disabled{opacity:.4;cursor:default}
 .facs{margin-top:10px;display:flex;flex-wrap:wrap;gap:8px}
 .chip{border:1.5px solid #1f2d4d;border-radius:20px;padding:3px 12px;font-size:13px;cursor:pointer;user-select:none;background:#fff}
 .chip.on{background:#1f2d4d;color:#fff}
+/* 12/21: 공장마다 한 장에 들어갈 박스 수 직접 입력 */
+.chip .pn{display:inline-flex;align-items:center;gap:3px;margin-left:8px;padding-left:8px;border-left:1px solid rgba(127,127,127,.45);font-size:12px}
+.chip .pn input{width:44px;font:inherit;font-weight:800;font-size:13px;text-align:center;border:1.5px solid #94a3b8;border-radius:8px;padding:1px 2px;background:#fff;color:#111}
+.chip .pn input.set{border-color:#c2410c;background:#fff7ed;color:#9a3412}
+.chip .pn input::placeholder{color:#94a3b8;font-weight:600}
 .chip small{opacity:.75;margin-left:4px}
 .warn{color:#b00020;font-size:12px;margin-top:6px}
 #pages{padding:20px 0;display:flex;flex-direction:column;align-items:center;gap:16px}
@@ -246,6 +251,9 @@ function group(dc){
   return {period,fac:sorted,rows,dc};
 }
 
+// 12/21: 공장별 '한 장에 박스 N개' — 비워두면 위 NT/그 외 박스수/장 · 공장 이름으로 이 컴퓨터에 기억
+let PER={}; try{PER=JSON.parse(localStorage.getItem('ibPerFac')||'{}')||{}}catch(e){PER={}}
+function savePer(){try{localStorage.setItem('ibPerFac',JSON.stringify(PER))}catch(e){}}
 function isNT(pk,prefix){
   let nt=0,all=0;
   for(const items of pk.values()) for(const i of items){all++;if(i.name.startsWith(prefix))nt++}
@@ -262,7 +270,7 @@ function render(){
     if(!SEL.has(key)) continue;
     const f=G.f, pk=G.pk, d=G.d, multi=G.multi;
     const t=isNT(pk,prefix); if(t.mixed) warn.push(f+(d?' '+md(d):'')+' (NT와 일반 제품이 섞여 있음 → '+(t.nt?'NT':'일반')+' 기준)');
-    const n=t.nt?ntn:otn, mx=Math.max(...pk.keys());
+    const n=PER[f]>0?PER[f]:(t.nt?ntn:otn), mx=Math.max(...pk.keys()); // 12/21: 공장별로 직접 넣은 박스 수 먼저
     const ranges=[]; for(let s=1;s<=mx;s+=n){const e=Math.min(s+n-1,mx); if([...pk.keys()].some(k=>k>=s&&k<=e)) ranges.push([s,e]);}
     ranges.forEach(([s,e],idx)=>{
       let rows='',cnt=0,tot=0,lines=0; const exBoxes=[];
@@ -331,6 +339,19 @@ function facChips(){
   for(const [key,G] of DATA.fac){
     const d=document.createElement('span'); d.className='chip'+(SEL.has(key)?' on':'')+(G.multi?' multi':'');
     const boxes=G.pk.size; d.innerHTML='<b>'+esc(G.f)+'</b>'+(G.d?`<span class="d">${md(G.d)} 출하</span>`:'')+`<small>${boxes}박스</small>`;
+    // 12/21: 한 장에 박스 몇 개 — 비우면 기본(NT/그 외)
+    const def=isNT(G.pk,$('ntp').value||'NT-').nt?(+$('ntn').value||8):(+$('otn').value||12);
+    const pn=document.createElement('span'); pn.className='pn';
+    pn.innerHTML=`장당 <input type="number" min="1" max="99" placeholder="${def}" value="${PER[G.f]||''}" class="${PER[G.f]?'set':''}" title="이 공장은 한 장에 박스 몇 개씩 (비우면 기본 ${def}개)">박스`;
+    const inp=pn.querySelector('input');
+    ['click','mousedown','keydown'].forEach(ev=>inp.addEventListener(ev,e=>e.stopPropagation()));
+    pn.addEventListener('click',e=>e.stopPropagation());
+    inp.addEventListener('input',()=>{const v=parseInt(inp.value,10);
+      if(v>0) PER[G.f]=Math.min(99,v); else delete PER[G.f];
+      savePer();
+      document.querySelectorAll('#facs .chip').forEach(c=>{const i=c.querySelector('.pn input'); if(i&&c.dataset.f===G.f&&i!==inp){i.value=PER[G.f]||''; i.classList.toggle('set',!!PER[G.f]);}});
+      inp.classList.toggle('set',!!PER[G.f]); render();});
+    d.dataset.f=G.f; d.appendChild(pn);
     d.title=G.d?G.f+' · 출하 '+G.d:G.f;
     d.onclick=()=>{SEL.has(key)?SEL.delete(key):SEL.add(key);d.classList.toggle('on');render()};
     $('facs').appendChild(d);
@@ -366,7 +387,7 @@ document.addEventListener('drop',e=>{const f=e.dataTransfer.files[0];if(f)load(f
 $('reload').onclick=()=>{$('file').value='';$('file').click()};
 $('print').onclick=()=>window.print();
 $('all').onclick=()=>{if(!DATA)return;SEL=SEL.size===DATA.fac.size?new Set():new Set(DATA.fac.keys());facChips();render()};
-['ntp','ntn','otn','mgn'].forEach(i=>$(i).oninput=render);
+['ntp','ntn','otn','mgn'].forEach(i=>$(i).oninput=()=>{if(DATA&&i!=='mgn')facChips();render();}); // 12/21: 기본 박스수 바뀌면 공장 칸 회색 숫자도
 $('exReload').onclick=loadEx;
 loadEx();
 </script></body></html>
