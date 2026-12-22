@@ -1092,6 +1092,7 @@ function acceptDoc(doc, viaList){
     $('warnOv').classList.remove('show');
     if(!other || !s) return;
     if(!together.includes(other.key) && other.key !== s.key) together.push(other.key);
+    other.docs.forEach(d => { if(!d.delivered) scanned[dk(d)] = true; }); // 12/22: 그 자리 업체 모두 ✅
     scanned[dk(doc)] = true; beep(true);
     renderStop(); toast(`📦 ${other.docs.map(d => d.company).join(', ')} — 여기에 같이 놓아요`, 2500);
   };
@@ -1138,9 +1139,10 @@ $('togBtn').addEventListener('click', () => {
   $('togOv').classList.add('show');
 });
 $('togOk').addEventListener('click', () => {
-  togSel.forEach(k => { if(!together.includes(k)) together.push(k); });
+  togSel.forEach(k => { if(!together.includes(k)) together.push(k);
+    const x = stops.find(y => y.key === k); if(x) x.docs.forEach(d => { if(!d.delivered) scanned[dk(d)] = true; }); }); // 12/22: 고른 자리 업체는 바로 ✅ (안 보낼 곳만 눌러서 빼기)
   $('togOv').classList.remove('show');
-  renderStop(); toast(`➕ ${togSel.length}곳을 같이 놓아요 — 송장을 찍거나 업체를 눌러 선택하세요`, 3000);
+  renderStop(); toast(`➕ ${togSel.length}곳을 같이 놓아요 — 모두 ✅ 선택됐어요 (안 놓을 업체만 눌러서 빼세요)`, 3000);
 });
 $('togClose').addEventListener('click', () => $('togOv').classList.remove('show'));
 
@@ -1166,7 +1168,17 @@ function closeCam(){ clearTimeout(camTimer); if(camStream){ camStream.getTracks(
 $('camClose').addEventListener('click', closeCam);
 
 /* ===================== 사진 → 전송 ===================== */
-$('photoBtn').addEventListener('click', () => { pendingMode = 'delivery'; $('photoInput').click(); });
+$('photoBtn').addEventListener('click', () => {
+  // 12/22: 같이 놓는 자리에 선택(✅) 안 한 업체가 남아 있으면 한 번 물어봄 — 모르고 빠뜨리면 '안 보낸 것'으로 남음
+  const s = curStop();
+  if(s && together.length){
+    const left = groupDocs().filter(d => !d.delivered && !scanned[dk(d)]);
+    if(left.length && confirm(`⬜ 선택 안 한 업체 ${left.length}곳: ${left.map(d => d.company).join(', ')}\n\n[확인] = 이 업체들도 같이 보내기\n[취소] = ✅ 선택한 업체만 보내기`)){
+      left.forEach(d => { scanned[dk(d)] = true; }); renderStop();
+    }
+  }
+  pendingMode = 'delivery'; $('photoInput').click();
+});
 $('placePhotoBtn').addEventListener('click', () => { if(!curStop() || !curStop().routed) return; pendingMode = 'place'; $('photoInput').click(); }); // 12/13
 document.querySelectorAll('.ms').forEach(b => b.addEventListener('click', () => {
   if(!gasUrl){ openSettings(); return; }

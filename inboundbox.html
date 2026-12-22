@@ -40,6 +40,9 @@ button:disabled{opacity:.4;cursor:default}
 .fn.long{font-size:70pt}
 /* 12/03: 같은 공장이라도 출하일자가 다르면 따로 — 큰 글씨 아래 출하일 표시 */
 .dt{font-size:26pt;font-weight:800;margin-top:3mm;letter-spacing:.5mm}
+/* 12/22: 입고일도 같이 (출하일 아래, 조금 작게) */
+.idt{font-size:20pt;font-weight:700;margin-top:1.5mm;color:#333;letter-spacing:.5mm}.midt{font-size:12pt;font-weight:700;margin-top:1mm;color:#333}
+.dense .idt{font-size:16pt;margin-top:1mm}.tight .idt{font-size:13pt;margin-top:.8mm}.xtight .idt{font-size:10pt;margin-top:.5mm}
 .dt.multi{background:#111;color:#fff;padding:1.5mm 5mm;border-radius:2mm;-webkit-print-color-adjust:exact;print-color-adjust:exact}
 .mdt{font-size:16pt;font-weight:800;margin-top:2mm}.mdt.multi{background:#111;color:#fff;padding:.8mm 3mm;border-radius:1.5mm;-webkit-print-color-adjust:exact;print-color-adjust:exact}
 .dense .dt{font-size:20pt;margin-top:2mm}.tight .dt{font-size:16pt;margin-top:1.5mm}.xtight .dt{font-size:12pt;margin-top:1mm}
@@ -104,6 +107,7 @@ td.no .exs{display:block;font-size:.8em;line-height:1}
     <label>그 외 박스수/장 <input type="number" id="otn" value="12" min="1"></label>
     <label>합치기 <input type="number" id="mgn" value="4" min="0" style="width:50px">박스 이하인 쪽은 한 장에 모으기 (0 = 안 합침)</label>
     <label>출하일 구분 <select id="dcol" style="font:inherit;padding:2px 4px"></select></label>
+    <label>입고일 <input type="date" id="indt" style="font:inherit;padding:1px 4px"></label>
     <button id="all" style="border:1px solid #1f2d4d">전체 선택/해제</button>
     <span id="exinfo">★ 완전분배 목록 받는 중…</span>
     <button id="exReload" style="border:1px solid #1f2d4d">★ 완전분배 다시 받기</button>
@@ -198,6 +202,9 @@ function normDate(v){
   return '';
 }
 const md=d=>d?(+d.slice(5,7))+'/'+d.slice(8,10):'';
+// 12/22: 입고일 (기본 오늘) — 분류표에 출하일과 같이 찍음
+const todayYmd=()=>{const t=new Date();return t.getFullYear()+'-'+String(t.getMonth()+1).padStart(2,'0')+'-'+String(t.getDate()).padStart(2,'0');};
+const IN=()=>{const v=(document.getElementById('indt')||{}).value;return /^\d{4}-\d{2}-\d{2}$/.test(v||'')?v:'';};
 // 출하일로 쓸 수 있는 칸 후보 (앞에 있을수록 우선): 출하일자 → 선적일 → 일자-No.(발주일) → 납기일자
 const DCOL_PRI=[/출하/,/선적|ship/i,/^일자(-?no)?$/i,/납기/];
 let RAW=null;
@@ -289,8 +296,8 @@ function render(){
     });
   }
   const head='<thead><tr><th>박스</th><th>품목명</th><th>규격</th><th>수량</th><th>박스합계</th></tr></thead>';
-  const one=c=>`<section class="page" data-fac="${esc(c.f)}"><div class="big"><div class="fn${c.f.length>4?' long':''}">${esc(c.f)}</div>${c.d?`<div class="dt${c.multi?' multi':''}">${md(c.d)} 출하</div>`:''}<div class="rg">${c.s}<small>~</small>${c.e}</div></div>`+
-    `<div class="sub">${esc(DATA.period)}${c.d?` &nbsp;|&nbsp; 출하 ${c.d.replace(/-/g,'.')}`:''} &nbsp;|&nbsp; 박스 ${c.cnt}개 &nbsp;|&nbsp; 합계 ${c.tot.toLocaleString()}장 &nbsp;|&nbsp; ${c.idx+1}/${c.of}쪽</div>${c.exBoxes.length?`<div class="subex"><b>★ 완전분배 품번 있음 — 박스 ${c.exBoxes.join(', ')}</b></div>`:''}<table>${head}${c.rows}</table></section>`;
+  const one=c=>`<section class="page" data-fac="${esc(c.f)}"><div class="big"><div class="fn${c.f.length>4?' long':''}">${esc(c.f)}</div>${c.d?`<div class="dt${c.multi?' multi':''}">${md(c.d)} 출하</div>`:''}${IN()?`<div class="idt">${md(IN())} 입고</div>`:''}<div class="rg">${c.s}<small>~</small>${c.e}</div></div>`+
+    `<div class="sub">${esc(DATA.period)}${c.d?` &nbsp;|&nbsp; 출하 ${c.d.replace(/-/g,'.')}`:''}${IN()?` &nbsp;|&nbsp; 입고 ${IN().replace(/-/g,'.')}`:''} &nbsp;|&nbsp; 박스 ${c.cnt}개 &nbsp;|&nbsp; 합계 ${c.tot.toLocaleString()}장 &nbsp;|&nbsp; ${c.idx+1}/${c.of}쪽</div>${c.exBoxes.length?`<div class="subex"><b>★ 완전분배 품번 있음 — 박스 ${c.exBoxes.join(', ')}</b></div>`:''}<table>${head}${c.rows}</table></section>`;
   // 박스가 mgn개 이하인 덩어리는 한 장에 모은다 — NT는 NT끼리(박스 ntn개까지), 일반은 일반끼리(박스 otn개까지)
   // (한 장 = 공장 4곳·줄 30줄까지, NT와 일반은 절대 같은 장에 섞지 않음)
   const big=chunks.filter(c=>!(mgn&&c.cnt<=mgn)), small=chunks.filter(c=>mgn&&c.cnt<=mgn);
@@ -310,10 +317,10 @@ function render(){
     gi++;
     const k=gr.list.length;
     html+=`<section class="page"><div class="mbig mb${k}">`+
-      gr.list.map(c=>`<div class="mcell"><div class="mfn${c.f.length>4?' long':''}">${esc(c.f)}</div>${c.d?`<div class="mdt${c.multi?' multi':''}">${md(c.d)} 출하</div>`:''}<div class="mrg">${c.s}<small>~</small>${c.e}</div></div>`).join('')+
+      gr.list.map(c=>`<div class="mcell"><div class="mfn${c.f.length>4?' long':''}">${esc(c.f)}</div>${c.d?`<div class="mdt${c.multi?' multi':''}">${md(c.d)} 출하</div>`:''}${IN()?`<div class="midt">${md(IN())} 입고</div>`:''}<div class="mrg">${c.s}<small>~</small>${c.e}</div></div>`).join('')+
       `</div><div class="sub">${esc(DATA.period)} &nbsp;|&nbsp; 합본 ${gi+1}/${mTotal} · ${gr.nt?'NT':'일반'} · 묶음 ${k}개 &nbsp;|&nbsp; 박스 ${gr.cnt}개 &nbsp;|&nbsp; 합계 ${gr.tot.toLocaleString()}장</div>`+
       (gr.list.some(c=>c.exBoxes.length)?`<div class="subex"><b>★ 완전분배 품번 있음 — ${gr.list.filter(c=>c.exBoxes.length).map(c=>esc(c.f)+' 박스 '+c.exBoxes.join(', ')).join(' / ')}</b></div>`:'')+
-      `<table>${head}`+gr.list.map(c=>`<tr class="sec"><td colspan="5">■ ${esc(c.f)}${c.d?` (${md(c.d)} 출하)`:''} &nbsp; ${c.s}~${c.e} &nbsp;·&nbsp; 박스 ${c.cnt}개 &nbsp;·&nbsp; 합계 ${c.tot.toLocaleString()}장${c.exBoxes.length?' &nbsp;·&nbsp; ★ 완전분배 박스 '+c.exBoxes.join(', '):''}</td></tr>${c.rows}`).join('')+`</table></section>`;
+      `<table>${head}`+gr.list.map(c=>`<tr class="sec"><td colspan="5">■ ${esc(c.f)}${c.d||IN()?` (${[c.d?md(c.d)+' 출하':'',IN()?md(IN())+' 입고':''].filter(Boolean).join(' · ')})`:''} &nbsp; ${c.s}~${c.e} &nbsp;·&nbsp; 박스 ${c.cnt}개 &nbsp;·&nbsp; 합계 ${c.tot.toLocaleString()}장${c.exBoxes.length?' &nbsp;·&nbsp; ★ 완전분배 박스 '+c.exBoxes.join(', '):''}</td></tr>${c.rows}`).join('')+`</table></section>`;
   });
   $('pages').innerHTML=html;
   const pageCount=$('pages').querySelectorAll('.page').length;
@@ -387,6 +394,7 @@ document.addEventListener('drop',e=>{const f=e.dataTransfer.files[0];if(f)load(f
 $('reload').onclick=()=>{$('file').value='';$('file').click()};
 $('print').onclick=()=>window.print();
 $('all').onclick=()=>{if(!DATA)return;SEL=SEL.size===DATA.fac.size?new Set():new Set(DATA.fac.keys());facChips();render()};
+$('indt').value=todayYmd(); $('indt').oninput=()=>render(); // 12/22
 ['ntp','ntn','otn','mgn'].forEach(i=>$(i).oninput=()=>{if(DATA&&i!=='mgn')facChips();render();}); // 12/21: 기본 박스수 바뀌면 공장 칸 회색 숫자도
 $('exReload').onclick=loadEx;
 loadEx();
