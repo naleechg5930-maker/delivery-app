@@ -1311,7 +1311,9 @@ async function refreshSortLocks(){
 let salesVerSeen = null, salesVerTimer = null;
 function onSalesVer(sv){
   const v = String((sv && sv.v) || ''); if(!v) return;
-  if(salesVerSeen === null){ salesVerSeen = v; return; } // 처음 열었을 때는 기준만 잡음 (판매현황은 어차피 새로 받음)
+  if(salesVerSeen === null){ salesVerSeen = v; if(salesCache && !salesCacheVer){ salesCacheVer = v; hxPut('salesV', v); } } // 처음 열었을 때는 기준만 잡음
+  if(v === salesVerSeen && v === salesCacheVer) hxPut('salesOk', v); // 12/27: 판매현황 저장본이 아직 최신이라고 확인됨
+  if(v === salesVerSeen) return;
   if(v === salesVerSeen) return;
   salesVerSeen = v;
   clearTimeout(salesVerTimer);
@@ -4231,7 +4233,18 @@ async function refreshSalesCacheInBackground(){
   try{ await refreshSalesCache(); }finally{ salesCacheRefreshing = false; }
 }
 // 12/13: 직전 화면(같은 탭)에서 5분 안에 받은 판매현황이 있으면 바로 씀 (뒤에서 새로 받는 건 그대로)
-(function(){ const h = hxGet('sales', 5 * 60 * 1000); if(h && Array.isArray(h.v) && !salesCache){ salesCache = h.v; salesCacheFetchedAt = h.at; } })();
+// 12/27: 5분이 지났어도, 직전 화면이 판매현황 바뀜 표시(20초마다 확인)로 "안 바뀌었다"를 2분 안에 확인했으면 그대로 씀
+//   (분배 화면에 5분 넘게 있다가 검수 화면으로 오면 판매현황을 통째로 다시 받느라 전표가 늦게 열렸음)
+let salesCacheVer = null; // 지금 판매현황 저장본이 어느 '판매현황 바뀜 표시' 버전 것인지
+(function(){
+  const h = hxGet('sales', 30 * 60 * 1000); if(!h || !Array.isArray(h.v) || salesCache) return;
+  const sv = hxGet('salesV', 30 * 60 * 1000), ok = hxGet('salesOk', 2 * 60 * 1000);
+  const verified = sv && sv.v && ok && ok.v === sv.v;
+  if(Date.now() - h.at < 5 * 60 * 1000 || verified){
+    salesCache = h.v; salesCacheFetchedAt = h.at;
+    if(sv && sv.v){ salesCacheVer = sv.v; salesVerSeen = sv.v; } // 첫 확인 때 그새 바뀌었으면 바로 새로 받음
+  }
+})();
 setTimeout(() => { if(!hxJust('sales')) refreshSalesCacheInBackground(); }, 3000); // 페이지 열고 연동주소 복원된 뒤 첫 수신 (12/13: 분배 화면이 방금 받았으면 건너뜀)
 setInterval(refreshSalesCacheInBackground, 10 * 60 * 1000); // 10/15: 5분 → 10분 (판매현황 통째 받기는 무거움. 없는 전표는 그때그때 1건만 물어봄)
 
@@ -4245,6 +4258,7 @@ async function refreshSalesCache(){
       salesCache = result.rows;
       salesCacheFetchedAt = Date.now();
       hxPut('sales', result.rows); // 12/13: 화면 넘어가도 바로 쓰게
+      salesCacheVer = salesVerSeen; if(salesCacheVer) hxPut('salesV', salesCacheVer); // 12/27
       return true;
     }
   }catch(err){
@@ -8333,9 +8347,9 @@ const videoRec = (function(){
     $('sortCreate').onclick();
   };
   let sortFresh = false; // 12/13: 이 화면을 연 뒤 새 목록을 한 번이라도 다 받았는지
-  async function refreshAll(){
+  async function refreshAll(bpIn){
     $('sortPickInfo').textContent = '새로 받는 중…';
-    const bp = loadBatches(); // 12/13: 묶음 목록도 같이 (예전엔 다 받은 뒤에 따로 받아서 더 기다렸음)
+    const bp = bpIn || loadBatches(); // 12/13: 묶음 목록도 같이 (예전엔 다 받은 뒤에 따로 받아서 더 기다렸음)
     await Promise.all([refreshSalesCache(), refreshProcessedDocs().catch(() => {}), refreshPickingStates().catch(() => {}), refreshSortLocks(),
       refreshPartialAlloc(15000).catch(() => {}), (typeof refreshExclusiveAlloc === 'function' ? Promise.resolve(refreshExclusiveAlloc()).catch(() => {}) : null),
       ensureLocOrder()]);
@@ -8479,23 +8493,40 @@ const videoRec = (function(){
     return sheetStockBusy;
   }
   window.__getSheetStock = () => sheetStock; // 12/09: 검수 화면의 '등록 안 된 코드' 확인에서 씀
-  setTimeout(() => refreshSheetStock(30000), 4000);
+  setTimeout(() => { if(!sheetStock && !sheetStockBusy) refreshSheetStock(30000); }, 4000);
   setInterval(() => { if(!document.hidden) refreshSheetStock(); }, 2 * 60 * 1000);
+  const capWait = (p, ms) => Promise.race([Promise.resolve(p).catch(() => null), new Promise(r => setTimeout(r, ms))]);
   async function getSheetStock(){
     if(sheetStock && Date.now() - sheetStockAt < 3 * 60 * 1000) return sheetStock;
-    await refreshSheetStock(10000);
-    return sheetStock; // 못 받았으면 예전 값(없으면 null → 현재고 칸에 '—')
+    // 12/27: 재고현황은 서버 계산이 10초쯤 걸림 → 피킹지를 그만큼 못 뽑고 멈춰 있었음.
+    //   10분 안에 받은 값이 있으면 그걸로 바로 뽑고 새 값은 뒤에서 받음. 하나도 없으면 최대 3초만 기다리고 뽑음(현재고 칸 '—').
+    const p = refreshSheetStock(30000);
+    if(sheetStock && Date.now() - sheetStockAt < 10 * 60 * 1000) return sheetStock;
+    await capWait(p, 3000);
+    return sheetStock;
   }
   // 11/25: 오늘 ⚡미스캔 제외로 덜 나간 품번 (현재고 대비 실물이 없다는 뜻) — 피킹지 현재고 칸에 표시. 당일 것만.
   let todayShort = null, todayShortAt = 0;
+  let todayShortBusy = null;
+  function fetchTodayShort(){
+    if(todayShortBusy) return todayShortBusy;
+    todayShortBusy = (async () => {
+      try{
+        const res = await fetchWithTimeout(gasWebhookUrl + '?action=getTodayShortages', {}, 8000);
+        const d = await res.json();
+        if(d && d.ok && d.map){ todayShort = d.map; todayShortAt = Date.now(); }
+      }catch(e){ console.warn('오늘 미스캔 제외 받기 실패(표시 안 함):', e); }
+      finally{ todayShortBusy = null; }
+      return todayShort;
+    })();
+    return todayShortBusy;
+  }
   async function getTodayShort(){
     if(todayShort && Date.now() - todayShortAt < 60 * 1000) return todayShort;
     if(!gasWebhookUrl) return todayShort;
-    try{
-      const res = await fetchWithTimeout(gasWebhookUrl + '?action=getTodayShortages', {}, 8000);
-      const d = await res.json();
-      if(d && d.ok && d.map){ todayShort = d.map; todayShortAt = Date.now(); }
-    }catch(e){ console.warn('오늘 미스캔 제외 받기 실패(표시 안 함):', e); }
+    const p = fetchTodayShort();
+    if(todayShort && Date.now() - todayShortAt < 10 * 60 * 1000) return todayShort; // 12/27: 10분 안 값이 있으면 바로 (새 값은 뒤에서)
+    await capWait(p, 3000);
     return todayShort;
   }
   function todayShortOf(ts, code){
@@ -8949,8 +8980,15 @@ const videoRec = (function(){
   }
   $('sortCancel').onclick = () => { if(active) cancelBatch(active); };
 
+  let batchesFreshAt = 0; // 12/27: 묶음 목록을 방금 새로 받은 시각
   async function onBatchQr(id){
     let b = active && active.id === id ? active : null;
+    // 12/27: 화면을 열면서 방금(20초 안) 받은 묶음 목록에 있으면 서버에 또 묻지 않고 바로 (전엔 한 번 더 물어서 2초 더 걸림)
+    if(!b && Date.now() - batchesFreshAt < 20000) b = batches.find(x => x.id === id) || null;
+    if(b && !(active && active.id === id)){
+      openBatch(b);
+      if(b.status === '분배중'){ say('분배 이어서'); big('idle', '–', '분배 이어서 — 상품을 찍어주세요'); return; }
+    }
     if(!b){
       try{ const d = await post({ type:'sortListBatches', id }); b = (d.batches || []).find(x => x.id === id); }catch(e){}
       if(!b){ sortBeep('err'); say('묶음을 찾을 수 없어요'); return; }
@@ -10249,12 +10287,15 @@ const videoRec = (function(){
     for(let i = 0; i < 40 && !gasWebhookUrl; i++) await new Promise(r => setTimeout(r, 250));
     if(!gasWebhookUrl){ $('sortPickInfo').textContent = '구글시트 연동 주소가 없어요 — [검수 화면으로]에서 먼저 연결해주세요'; return; }
     // 12/13: 직전 화면에서 받아둔 게 있으면(판매현황 5분·묶음 목록 2분 안) 먼저 바로 띄우고, 새 목록은 뒤에서 받아 바꿈
-    const freshP = refreshAll(); // 새 목록은 바로 받기 시작 (먼저 띄우는 것과 동시에)
+    const bp0 = loadBatches(); // 12/27: 묶음 목록은 따로 먼저 — 묶음 QR·이어서 하기는 이것만 오면 바로 연다
+    const freshP = refreshAll(bp0); // 새 목록은 바로 받기 시작 (먼저 띄우는 것과 동시에)
+    refreshSheetStock(30000); getTodayShort(); // 12/27: 피킹지에 넣을 현재고·미스캔 제외도 바로 받기 시작 (예전엔 4초 뒤)
     if(salesCache){
       try{ const hb = hxGet('batches', 2 * 60 * 1000); if(hb && Array.isArray(hb.v)){ batches = hb.v; renderActiveList(); } }catch(e){}
       try{ ensureLocOrder(); buildCandidates(); renderCandidates(); if(!sortFresh) $('sortPickInfo').textContent = '방금 받은 목록으로 먼저 보여줘요 — 새로 받는 중…'; }catch(e){}
     }
-    await freshP; // 묶음 이어서 하기·묶음 QR은 새로 받은 묶음 목록으로 (진행 수량이 섞이지 않게)
+    await bp0; // 12/27: 판매현황 등 7가지를 다 기다리지 않고, 새로 받은 묶음 목록만 오면 바로 (진행 수량이 섞이지 않게 새 목록으로)
+    batchesFreshAt = Date.now();
     // 새로고침(자동 업데이트 포함) 뒤에도 하던 묶음을 바로 이어서
     // 11/26: 검수 화면에서 묶음 QR·묶음 전표를 찍고 넘어온 경우 → 그 묶음을 바로 (묶음 QR 찍은 것과 같음)
     let sbParam = ''; try{ sbParam = (new URLSearchParams(location.search).get('sb') || '').trim().toUpperCase(); }catch(e){}
@@ -10952,7 +10993,7 @@ const videoRec = (function(){
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   (async () => {
     for(let i = 0; i < 80 && !gasWebhookUrl; i++) await sleep(250);
-    await sleep(600);
+    await sleep(250); // 12/27: 600 → 250ms
     // 화면 꺼짐 복구 창(검수하던 전표가 있어요)이 떠 있으면 고를 때까지 기다림
     for(let i = 0; i < 600; i++){ const o = document.getElementById('draftOverlay'); if(!o || o.style.display !== 'flex') break; await sleep(500); }
     if(isInspectionInProgress()){ showBanner('warn', '검수하던 전표를 이어서 해요', doc, '분배 화면에서 찍은 전표는 지금 전표를 끝낸 뒤 다시 찍어주세요', '✋'); return; }
