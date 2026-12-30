@@ -195,6 +195,22 @@
     </div>
   </div>
 
+  <!-- 12/30: 루나앤솔물비 — 아래 MULBI_APP_URL 자리에 Apps Script '앱 화면용' 웹 앱 주소(…/exec)를 넣으세요 -->
+  <div class="section-title">💸 물비 (사입자 계좌이체)</div>
+  <div class="grid">
+    <div class="card">
+      <span class="sheet-link disabled">🔗 시트</span>
+      <a class="card-main" id="mulbiLink" href="MULBI_APP_URL" target="_blank" rel="noopener">
+        <div class="card-icon">💸</div>
+        <div class="card-label">루나앤솔물비</div>
+        <div class="card-sub">물류: 판매현황 붙여넣기·물비 확정 / 재무: 송금·월 정산</div>
+      </a>
+    </div>
+  </div>
+  <script>
+    (function(){ var a = document.getElementById('mulbiLink'); if (a && !/^https:/.test(a.getAttribute('href'))) a.onclick = function(e){ e.preventDefault(); alert('허브 파일의 MULBI_APP_URL 자리에 루나앤솔물비 앱 화면용 주소를 넣어주세요'); }; })();
+  </script>
+
   <div class="section-title">📑 참고용 시트</div>
   <div class="grid">
     <div class="card">
